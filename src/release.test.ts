@@ -135,6 +135,26 @@ describe("published package layout", () => {
     expect((byId.get(2).tools as Array<{ name: string }>).map((tool) => tool.name).sort()).toEqual(registered.sort());
   });
 
+  test("the built server ships usage instructions and marks every tool's safety annotations", async () => {
+    requireBuild();
+    const replies = await rpc([
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "release-test", version: "0" } } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    ]);
+    const byId = new Map(replies.map((reply) => [reply.id, reply.result]));
+
+    expect(String(byId.get(1).instructions).trim().length).toBeGreaterThan(0);
+    const tools = byId.get(2).tools as Array<{ name: string; title?: string; annotations?: Record<string, boolean> }>;
+    for (const tool of tools) {
+      expect([tool.name, typeof tool.title]).toEqual([tool.name, "string"]);
+      const expected = /^add_.*_comment$/.test(tool.name)
+        ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+        : { readOnlyHint: true, openWorldHint: true };
+      expect([tool.name, tool.annotations]).toEqual([tool.name, expected]);
+    }
+  });
+
   test("the built CLI prints its usage with the version", () => {
     requireBuild();
     const help = execFileSync("node", ["dist/cli.js", "--help"], { cwd: repoRoot, encoding: "utf8" });
