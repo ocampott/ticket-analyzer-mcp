@@ -46,7 +46,7 @@ async function harness({ present = ["claude", "codex", "npm"], responses = {}, t
     stdout: { isTTY: tty, write: (text) => output.push(text) },
     env: { PATH: "/safe" },
     node: NODE,
-    installedVersion: "3.1.1",
+    installedVersion: "3.2.0",
     resolveExecutable: (name) => (present.includes(name) ? `/bin/${name}` : null),
     runCommand,
     promptAdapter: { confirm: promptConfirm },
