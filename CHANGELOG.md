@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.3.1] - 2026-12-21
+
+### Added
+
+- The package is released under the MIT license: a `LICENSE` file and the `license` field in `package.json`. Before, it declared no license.
+
 ## [3.3.0] - 2026-12-21
 
 ### Changed

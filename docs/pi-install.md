@@ -9,7 +9,7 @@ The published Pi package includes an extension that starts the MCP server and ex
 The setup, diagnostics, and standalone server CLI use one machine-wide npm version:
 
 ```bash
-npm install --global ticket-analyzer-mcp@3.3.0
+npm install --global ticket-analyzer-mcp@3.3.1
 ticket-analyzer-mcp install
 ticket-analyzer-mcp setup
 ticket-analyzer-mcp status
@@ -25,7 +25,7 @@ npm update --global ticket-analyzer-mcp
 
 For a clean removal and reinstall of the latest version, run `ticket-analyzer-mcp update` (project `.env` files are not touched).
 
-For a central version pin, install an exact version such as `npm install --global ticket-analyzer-mcp@3.3.0`. The alternative `npm install ticket-analyzer-mcp@3.3.0` is isolated to one project and is not the recommended central policy.
+For a central version pin, install an exact version such as `npm install --global ticket-analyzer-mcp@3.3.1`. The alternative `npm install ticket-analyzer-mcp@3.3.1` is isolated to one project and is not the recommended central policy.
 
 Setup writes credentials to the project-local `.env`; it does not modify Pi settings, execute client commands, or print secrets. The server loads `TICKET_ANALYZER_ENV_FILE` when set, otherwise the project-root `.env` (found by walking up from the current directory to the nearest `.git` or `package.json`); real environment variables take precedence.
 
@@ -40,7 +40,7 @@ Pi has no registration-level environment binding. The extension starts the serve
 Pi is managed by Pi, not by the npm global CLI. Install the published package with its exact aligned version:
 
 ```bash
-pi install -l npm:ticket-analyzer-mcp@3.3.0
+pi install -l npm:ticket-analyzer-mcp@3.3.1
 ```
 
 Update the Pi package separately, then restart or reload Pi:
