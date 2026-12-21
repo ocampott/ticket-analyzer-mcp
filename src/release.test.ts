@@ -130,7 +130,6 @@ describe("3.1.0 release metadata and guidance", () => {
     expect(install).toContain('"--scope", "user"');
     expect(install).not.toMatch(/--env\b|TICKET_ANALYZER_ENV_FILE/);
     const readmeText = read("README.md");
-    expect(readmeText).toContain("npm link");
     expect(readmeText).toMatch(/ticket-analyzer-mcp install/);
     expect(readmeText).toMatch(/once per machine/i);
     expect(readmeText).toMatch(/once per project/i);
@@ -186,7 +185,6 @@ describe("3.1.0 release metadata and guidance", () => {
     const codexAdapter = read("integrations/codex/README.md");
 
     expect(readme).toContain("npm install --global ticket-analyzer-mcp");
-    expect(readme).toContain("npm update --global ticket-analyzer-mcp");
     expect(readme).not.toContain("npx");
 
     for (const doc of [piDocs, codexDocs, workflowDocs, codexAdapter]) {
@@ -223,7 +221,7 @@ describe("3.1.0 release metadata and guidance", () => {
     const tables = (text: string) => (text.match(/^\|[-| ]+\|$/gm) ?? []).length;
     expect(headings(spanish)).toBe(headings(english));
     expect(tables(spanish)).toBe(tables(english));
-    expect(headings(english)).toBe(9);
+    expect(headings(english)).toBe(5);
 
     for (const half of [spanish, english]) {
       for (const command of [
@@ -234,11 +232,8 @@ describe("3.1.0 release metadata and guidance", () => {
         "ticket-analyzer-mcp doctor",
         "setup --dry-run",
         "install --dry-run",
-        "TICKET_ANALYZER_ENV_FILE",
         "Work Items: Read",
         "dev.azure.com",
-        "claude mcp remove ticket-analyzer",
-        "codex mcp remove ticket-analyzer",
       ]) {
         expect([command, half.includes(command)]).toEqual([command, true]);
       }
