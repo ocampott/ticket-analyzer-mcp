@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 
@@ -23,10 +23,47 @@ export interface ProviderConfigStatus {
   missing: string[];
 }
 
+function entryKind(target: string): "file" | "directory" | null {
+  try {
+    const stat = lstatSync(target);
+    return stat.isDirectory() ? "directory" : stat.isFile() ? "file" : null;
+  } catch {
+    return null;
+  }
+}
+
+function ancestors(start: string): string[] {
+  const result = [start];
+  for (let parent = path.dirname(start); parent !== result[result.length - 1]; parent = path.dirname(parent)) {
+    result.push(parent);
+  }
+  return result;
+}
+
+/**
+ * Mirrors resolveProjectRoot in bin/setup-manager.js so setup, status and the server agree:
+ * the nearest ancestor holding .git (a directory, or a file in a git worktree), otherwise the
+ * nearest one holding a package.json file.
+ */
+function findProjectRoot(cwd: string): string | null {
+  let canonicalCwd: string;
+  try {
+    canonicalCwd = realpathSync(cwd);
+  } catch {
+    return null;
+  }
+  const candidates = ancestors(canonicalCwd);
+  return (
+    candidates.find((dir) => entryKind(path.join(dir, ".git")) !== null) ??
+    candidates.find((dir) => entryKind(path.join(dir, "package.json")) === "file") ??
+    null
+  );
+}
+
 export function resolveEnvFile(cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env): string {
   const configuredPath = env[TICKET_ANALYZER_ENV_FILE]?.trim();
-  if (!configuredPath) return path.resolve(cwd, ".env");
-  return path.resolve(cwd, configuredPath);
+  if (configuredPath) return path.resolve(cwd, configuredPath);
+  return path.join(findProjectRoot(cwd) ?? path.resolve(cwd), ".env");
 }
 
 export function readEnvFile(filePath: string): { exists: boolean; values: Record<string, string> } {
