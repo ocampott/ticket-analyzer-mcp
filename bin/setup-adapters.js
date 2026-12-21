@@ -1,7 +1,9 @@
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { lstat as nativeLstat, readFile as nativeReadFile } from "node:fs/promises";
 import {
   CODEX_COMMAND,
+  LOCAL_SERVER_ENTRY,
   CODEX_RELATIVE_CONFIG_PATH,
   CODEX_TARGET_TABLE,
   acknowledgeCodexTrust,
@@ -11,11 +13,12 @@ import {
   planCodexEntry,
 } from "./setup-files.js";
 
-const CLIENT_ENV_KEYS = new Set(["PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "LANG", "LC_ALL", "TERM"]);
+const CLIENT_ENV_KEYS = new Set(["PATH", "HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "LANG", "LC_ALL", "TERM"]);
 const manualRecovery = "Claude project MCP state could not be verified safely; recover it manually in Claude Code.";
 
-function facts(root) {
-  return { registrationId: "ticket-analyzer", scope: "project", command: "ticket-analyzer-mcp", envFile: path.join(root, ".env") };
+function facts(root, local = false) {
+  const launcher = local ? { command: process.execPath, entry: LOCAL_SERVER_ENTRY } : { command: "ticket-analyzer-mcp" };
+  return { registrationId: "ticket-analyzer", scope: "project", ...launcher, envFile: path.join(root, ".env") };
 }
 
 function sameFacts(left, right) {
@@ -36,11 +39,8 @@ function unsafeProjectConfig(reason) {
   return { safe: false, reason };
 }
 
-/**
- * Inspect only the conventional project-local Claude config before command discovery.
- * An existing config remains blocked unless a caller supplies a fixture-pinned inspector
- * that can prove it is safe to preserve without an exact textual diff.
- */
+// Read only project scope. "claude mcp get" can start servers and does not expose
+// a machine-readable project-only discovery API.
 export async function inspectClaudeProjectConfig({ root, filesystem = nativeFilesystem } = {}) {
   if (!path.isAbsolute(root) || typeof filesystem?.lstat !== "function" || typeof filesystem?.readFile !== "function") {
     return unsafeProjectConfig("Claude project-config inspection dependencies are unavailable.");
@@ -61,22 +61,31 @@ export async function inspectClaudeProjectConfig({ root, filesystem = nativeFile
   }
   if (!configStat?.isFile?.() || configStat.isSymbolicLink?.()) return unsafeProjectConfig("The conventional Claude .mcp.json is unsafe to inspect.");
   try {
-    const parsed = JSON.parse(String(await filesystem.readFile(configPath, "utf8")));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid JSON object");
+    const source = String(await filesystem.readFile(configPath, "utf8"));
+    const parsed = JSON.parse(source);
+    const servers = parsed?.mcpServers;
+    if (hasDuplicateJsonKeys(source) || Object.keys(parsed).some((key) => key !== "mcpServers")
+        || !servers || typeof servers !== "object" || Array.isArray(servers)) {
+      return unsafeProjectConfig("Review ambiguous .mcp.json project settings manually before retrying setup.");
+    }
+    const { ["ticket-analyzer"]: server, ...others } = servers;
+    const digest = createHash("sha256").update(JSON.stringify(others)).digest("hex");
+    if (server === undefined) return { safe: true, digest, observed: { absent: true } };
+    if (!server || !["stdio", undefined].includes(server.type)
+        || Object.keys(server).some((key) => !["type", "command", "args", "env"].includes(key))
+        || typeof server.command !== "string" || !Array.isArray(server.args ?? [])
+        || !server.env || Object.keys(server.env).join() !== "TICKET_ANALYZER_ENV_FILE"
+        || typeof server.env.TICKET_ANALYZER_ENV_FILE !== "string") {
+      return unsafeProjectConfig("Review the existing ticket-analyzer entry in .mcp.json manually before retrying setup.");
+    }
+    const args = server.args ?? [];
+    const local = server.command === process.execPath && args.length === 1 && args[0] === LOCAL_SERVER_ENTRY;
+    if (!local && (server.command !== "ticket-analyzer-mcp" || args.length !== 0)) {
+      return unsafeProjectConfig("A different Claude server uses ticket-analyzer. Reconcile .mcp.json manually before retrying setup.");
+    }
+    return { safe: true, digest, observed: { ...facts(root, local), envFile: server.env.TICKET_ANALYZER_ENV_FILE } };
   } catch {
     return unsafeProjectConfig("The conventional Claude .mcp.json is malformed or unreadable.");
-  }
-  return unsafeProjectConfig("Claude project config exists and cannot be safely preserved without an exact diff.");
-}
-
-function parseFixture(output, root) {
-  try {
-    const value = JSON.parse(output);
-    if (value === null) return { absent: true, root };
-    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== "command,env,name,scope" || value.name !== "ticket-analyzer" || value.scope !== "project" || typeof value.command !== "string" || !value.env || typeof value.env !== "object" || Array.isArray(value.env) || !Object.keys(value.env).every((key) => key === "TICKET_ANALYZER_ENV_FILE") || (value.env.TICKET_ANALYZER_ENV_FILE !== undefined && typeof value.env.TICKET_ANALYZER_ENV_FILE !== "string")) return null;
-    return { registrationId: value.name, scope: value.scope, command: value.command, envFile: value.env.TICKET_ANALYZER_ENV_FILE ?? "", root };
-  } catch {
-    return null;
   }
 }
 
@@ -95,28 +104,23 @@ export class ClaudeAdapter {
     this.resolveExecutable = dependencies.resolveExecutable;
     this.runCommand = dependencies.runCommand;
     this.inspectProjectConfig = dependencies.inspectProjectConfig;
+    this.local = dependencies.local;
   }
 
   async discover({ root, state, environment = {} }) {
     if (!path.isAbsolute(root) || typeof this.resolveExecutable !== "function" || typeof this.runCommand !== "function" || typeof this.inspectProjectConfig !== "function") return unknown("Claude inspection dependencies are unavailable.");
     const executable = await this.resolveExecutable("claude", environment, root);
-    if (!executable || !path.isAbsolute(executable)) return unknown("Claude executable is unavailable.");
+    if (!executable || !path.isAbsolute(executable)) return unknown("Claude executable is unavailable. Install Claude Code and verify claude --version before retrying setup.");
     const config = await this.inspectProjectConfig({ root });
     if (!config?.safe) return unknown(config?.reason ?? "The conventional Claude .mcp.json is unsafe to inspect.");
-    if (config.tracked) return unknown("Claude project configuration is tracked and has no exact textual diff.");
-    let result;
-    try {
-      result = await this.runCommand(executable, ["mcp", "get", "ticket-analyzer", "--scope", "project", "--output", "json"], {
-        cwd: root, shell: false, clientEnv: safeChildEnvironment(environment), maxOutputBytes: 16 * 1024, timeoutMs: 60_000,
-      });
-    } catch {
-      return unknown("Claude project MCP inspection failed.");
+    if (config.tracked) return unknown("Tracked Claude project configuration or setup state. Review the Git index before retrying setup.");
+    const observed = config.observed ?? { absent: true };
+    const canonical = facts(root, this.local);
+    if (state?.clients?.claude && !sameFacts(state.clients.claude, canonical)) {
+      return unknown("Setup is bound to another launcher. Check the project registration and rerun with the original installation mode.");
     }
-    const observed = parseFixture(result?.stdout, root);
-    if (!observed) return unknown("Claude project MCP inspection output is unsupported or ambiguous.");
-    const canonical = facts(root);
     const ownership = classifyOwnership({ client: "claude", state, observed, canonical });
-    return { client: "claude", root, executable, observed, canonical, ...ownership, recovery: ownership.classification === "unknown" ? manualRecovery : undefined };
+    return { client: "claude", root, executable, observed, canonical, digest: config.digest, ...ownership, recovery: ownership.classification === "unknown" ? manualRecovery : undefined };
   }
 
   buildOperation({ discovery, decision, intent = "add" }) {
@@ -126,13 +130,15 @@ export class ClaudeAdapter {
       if (discovery.classification !== "owned") return { client: "claude", blocked: true, reason: "Only an owned Claude registration can be removed." };
       return { client: "claude", kind: "remove", root: discovery.root, executable: discovery.executable, argv: ["mcp", "remove", "--scope", "project", "ticket-analyzer"], before: discovery.observed, after: null, canonical };
     }
-    if (discovery.classification === "matching" && decision !== "adopt") return { client: "claude", blocked: true, reason: "Adopt the matching Claude project MCP registration explicitly." };
-    if (discovery.classification === "foreign" && decision !== "replace") return { client: "claude", blocked: true, reason: "Replace the foreign Claude project MCP registration explicitly." };
+    if (discovery.classification === "owned") return { client: "claude", kind: "unchanged", canonical };
+    if (discovery.classification === "matching" && decision !== "adopt") return { client: "claude", blocked: true, reason: "Matching entry is not owned. Verify it with /mcp or reconcile .mcp.json manually; setup will not adopt it automatically." };
+    if (discovery.classification === "foreign" && decision !== "replace") return { client: "claude", blocked: true, reason: "Review the foreign ticket-analyzer entry in .mcp.json manually; setup will not overwrite it." };
     if (discovery.classification === "matching") return { client: "claude", kind: "adopt", root: discovery.root, executable: discovery.executable, argv: [], before: discovery.observed, after: canonical, canonical };
-    return { client: "claude", kind: discovery.classification === "foreign" ? "replace" : "add", root: discovery.root, executable: discovery.executable, argv: ["mcp", "add", "--scope", "project", "ticket-analyzer", "--env", `TICKET_ANALYZER_ENV_FILE=${canonical.envFile}`, "--", "ticket-analyzer-mcp"], before: discovery.observed ?? null, after: canonical, canonical };
+    return { client: "claude", kind: discovery.classification === "foreign" ? "replace" : "add", root: discovery.root, executable: discovery.executable, argv: ["mcp", "add", "--scope", "project", "ticket-analyzer", "--env", `TICKET_ANALYZER_ENV_FILE=${canonical.envFile}`, "--", canonical.command, ...(canonical.entry ? [canonical.entry] : [])], before: discovery.observed ?? null, after: canonical, canonical, digest: discovery.digest };
   }
 
   async execute(operation, dependencies = {}) {
+    if (operation?.kind === "unchanged") return { success: true };
     if (operation?.blocked || operation?.client !== "claude") throw new Error("Claude operation is blocked.");
     const ensureIgnoreRule = dependencies.ensureIgnoreRule ?? (async () => {});
     const writeOwnership = dependencies.writeOwnership ?? (async () => {});
@@ -149,6 +155,7 @@ export class ClaudeAdapter {
       const verified = await discover({ root: operation.root, state: dependencies.state, environment: dependencies.environment });
       const verifiedRemoval = operation.kind === "remove" && verified?.classification === "absent";
       const verifiedRegistration = operation.kind !== "remove" && sameFacts(verified?.observed, operation.canonical) && ["matching", "owned"].includes(verified.classification);
+      if (operation.digest && operation.digest !== verified?.digest) throw new Error("Other Claude registrations changed. Inspect .mcp.json before retrying.");
       if (!verifiedRemoval && !verifiedRegistration) throw new Error("Claude project MCP post-command verification failed.");
     }
     await writeOwnership(operation.kind === "remove" ? null : operation.canonical);

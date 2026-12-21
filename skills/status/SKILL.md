@@ -1,12 +1,32 @@
 ---
-description: Check the connection status of Trello, Jira and Azure DevOps integrations. Shows which accounts are configured and connected.
+name: status
+description: "Trigger: /ticket-analyzer:status. Check configured providers and their live connection status."
+license: "NOASSERTION"
+metadata:
+  author: "ocampott"
+  version: "3.0.0"
 disable-model-invocation: true
 user-invocable: true
 ---
 
-Call the `get_status` MCP tool (plugin: `ticket-analyzer`, server: `pm`).
+## Activation Contract
 
-Present the result to the user exactly as returned by the tool — no reformatting needed.
+Use for ticket integration availability checks.
 
-If no integrations are configured, add:
-> Podés configurar tus credenciales con `/ticket-analyzer:setup`.
+## Hard Rules
+
+Never read `.env` or print credentials, account details, private identifiers or raw provider errors.
+
+## Decision Gates
+
+- For a local configuration check only, use the user's selected CLI with `status`. Do not contact providers.
+- For a requested live check, use the discovered `get_status` tool from the selected project server or plugin. Do not assume the plugin is installed.
+
+## Execution Steps
+
+1. If the tool is missing, ask the user to check `/mcp` and approve the expected project server in Claude Code.
+2. If no provider is configured, point to the setup wizard. Use `/ticket-analyzer:setup` only when its plugin is installed.
+
+## Output Contract
+
+Summarize each provider as unconfigured, configured but not tested, connected, or connection failed. Give the next safe step without copying tool output.

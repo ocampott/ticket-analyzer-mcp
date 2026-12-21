@@ -406,6 +406,27 @@ test("dry-run with explicit selections renders without prompts, writes, or spawn
 test("runCli rejects arguments for non-setup commands", async () => {
     const output = [];
     await expect(runCli(["status", "unexpected"], { stderr: { write: (text) => output.push(text) } })).resolves.toBe(1);
-    expect(output.join(" ")).toMatch(/invalid argument.*status.*unexpected/i);
+    expect(output.join(" ")).toMatch(/invalid argument.*status/i);
+    expect(output.join(" ")).not.toContain("unexpected");
   });
+});
+
+test("CLI usage errors and doctor exceptions do not echo caller-supplied strings", async () => {
+  const output = [];
+  const sink = { write: (text) => output.push(text) };
+  for (const args of [["setup", "--private-marker"], ["private-marker"], ["doctor", "private-marker"]]) {
+    expect(await runCli(args, { stderr: sink })).toBe(1);
+  }
+  await doctorCommand({
+    stdout: sink,
+    env: { TRELLO_API_KEY: "sample", TRELLO_TOKEN: "test" },
+    providerStatus: { trello: async () => { throw new Error("private-marker"); } },
+  });
+  expect(output.join(" ")).not.toContain("private-marker");
+});
+
+test("setup --local is explicit, does not leak to the global default and rejects duplicate options", () => {
+  expect(parseSetupArgs(["--local", "--clients", "claude"])).toMatchObject({ local: true });
+  expect(parseSetupArgs([]).local).toBeUndefined();
+  expect(() => parseSetupArgs(["--local", "--local"])).toThrow(/duplicate/);
 });

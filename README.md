@@ -6,7 +6,27 @@ Client-neutral MCP server for reading, searching, and analyzing Trello, Jira, an
 
 ## Español
 
-### Instalación central
+### Claude Code desde el código local
+
+Requisitos: Git, Node.js, npm y Claude Code en el `PATH`. Ejecutar en una terminal interactiva, con las dos rutas reales. Un solo proveedor es suficiente: sustituir `trello` por `jira` o `azure` si corresponde.
+
+```bash
+cd /path/to/pm-mcp
+PM_MCP="$(pwd -P)"
+npm ci --ignore-scripts
+npm run build
+
+cd /path/to/consumer-project
+node "$PM_MCP/bin/pm-mcp.js" setup --local --providers trello --clients claude
+node "$PM_MCP/bin/pm-mcp.js" status
+claude
+```
+
+Introducir las credenciales solo en las preguntas enmascaradas. Enter conserva un valor guardado. Revisar el plan antes de confirmar. En Claude Code, aprobar el servidor de proyecto `ticket-analyzer` cuando se solicite y verificar `/mcp`. El registro apunta al Node actual y a `dist/index.js` del checkout; después de cambios, volver a compilar y reiniciar Claude. No publicar `.env`, `.mcp.json` ni el estado de instalación.
+
+Este modo no requiere instalar el paquete global ni usar `--plugin-dir`. El registro MCP ofrece herramientas, no comandos de plugin. No combinarlo con otra instancia de este servidor. `status` comprueba la configuración local, no la conexión. `doctor` contacta con los proveedores. El comando de ayuda del plugin no sustituye al asistente de terminal.
+
+### Instalación central (solo para versiones publicadas)
 
 Desde cualquier proyecto consumidor, instalá una sola versión global para toda la máquina:
 
@@ -27,14 +47,16 @@ ticket-analyzer-mcp
 
 ### Cómo funciona `setup`
 
-`setup` muestra un plan completo sin secretos y pide **una sola confirmación para todo el plan**. Recién ahí ejecuta, siempre en el mismo orden: el `.env` del proyecto, la regla de ignore, y después Claude Code, Codex y Pi.
+`setup` muestra un plan completo sin secretos y pide **una sola confirmación para todo el plan**. Antes de guardar credenciales, protege `.env` y su archivo temporal en `.gitignore`. En Git verifica que no estén versionados y que las reglas sean efectivas. Luego configura el archivo de estado y los clientes seleccionados.
+
+Las imágenes y los adjuntos de texto son opcionales (`include_images` e `include_text_attachments`, ambos en `false` por defecto). Cada consulta admite hasta 20 archivos y 10 MiB en total, incluidos los elementos secundarios de Azure. Jira devuelve los comentarios más recientes y avisa cuando faltan páginas. El filtrado de texto oculta credenciales conocidas y patrones comunes, pero no inspecciona el contenido visual de las imágenes.
 
 ```bash
 ticket-analyzer-mcp setup
 ticket-analyzer-mcp setup --dry-run --providers trello,jira --clients claude,codex,pi
 ```
 
-`--dry-run` muestra el mismo plan y no escribe nada ni ejecuta ningún proceso hijo. Necesita `--providers` y `--clients` porque nunca pregunta; ambos aceptan valores separados por coma (`trello`, `jira`, `azure` y `claude`, `codex`, `pi`), y cualquiera de los dos se puede usar solo para saltear esa pregunta en una corrida normal. `--configure-clients` se sigue aceptando como alias de compatibilidad, pero ya no cambia nada: la configuración de clientes es parte del flujo normal.
+`--dry-run` muestra el mismo plan y no escribe nada ni ejecuta ningún proceso hijo. La verificación del índice de Git se realiza al aplicar los cambios. Para especificar ambos grupos se usan `--providers` y `--clients`; ambos aceptan valores separados por coma (`trello`, `jira`, `azure` y `claude`, `codex`, `pi`), y cualquiera de los dos se puede usar solo para saltear esa pregunta en una corrida normal. `--configure-clients` se sigue aceptando como alias de compatibilidad, pero ya no cambia nada: la configuración de clientes es parte del flujo normal.
 
 Antes de proponer cada cambio, el manager inspecciona lo que ya existe y lo clasifica como propio, coincidente, ajeno, ausente o desconocido. Adoptar un registro coincidente o reemplazar uno ajeno requiere una decisión explícita, y eliminar algo requiere pedirlo explícitamente. Un estado desconocido nunca habilita una acción: el manager frena y explica cómo recuperarlo a mano.
 
@@ -63,7 +85,7 @@ La alternativa aislada es instalar explícitamente en un proyecto: `npm install 
 
 ### Configuración manual
 
-Si un cliente no está disponible, `setup` lo reporta bloqueado o su estado quedó desconocido, seguí la guía detallada correspondiente para recuperarlo o actualizarlo: [Claude Code y flujo de agentes](docs/agent-workflow.md), [Codex](docs/codex-install.md) o [Pi](docs/pi-install.md). `setup` nunca reemplaza un registro existente sin una decisión explícita. No uses checkouts ni rutas locales al paquete.
+Si un cliente no está disponible, `setup` lo reporta bloqueado o su estado quedó desconocido, seguí la guía detallada correspondiente para recuperarlo o actualizarlo: [Claude Code y flujo de agentes](docs/agent-workflow.md), [Codex](docs/codex-install.md) o [Pi](docs/pi-install.md). `setup` nunca reemplaza un registro existente sin una decisión explícita.
 
 ### Credenciales y flujo seguro
 
@@ -73,7 +95,27 @@ Flujo recomendado: **analizá** el ticket y la evidencia → **pedí un plan** �
 
 ## English
 
-### Central installation
+### Claude Code from a local checkout
+
+Use a real interactive terminal with Git, Node.js, npm and Claude Code on `PATH`. Replace both paths. One provider is enough: replace `trello` with `jira` or `azure` if appropriate.
+
+```bash
+cd /path/to/pm-mcp
+PM_MCP="$(pwd -P)"
+npm ci --ignore-scripts
+npm run build
+
+cd /path/to/consumer-project
+node "$PM_MCP/bin/pm-mcp.js" setup --local --providers trello --clients claude
+node "$PM_MCP/bin/pm-mcp.js" status
+claude
+```
+
+Enter credentials only in the masked prompts. Press Enter to keep an existing project value. Review the plan before confirming. Inside Claude Code, approve the expected `ticket-analyzer` project server when prompted, then verify `/mcp`. This binds the current Node executable and the checkout's `dist/index.js`. Rebuild and restart Claude after code changes. Keep `.env`, `.mcp.json` and setup state out of Git.
+
+No global installation or `--plugin-dir` is needed. Direct MCP registration provides tools, not plugin slash commands; do not combine it with another instance of this server. The setup skill provides instructions, not an interactive wizard. `status` checks local configuration only. `doctor` contacts providers. For an isolated POSIX smoke test with the real Claude binary and synthetic credentials, run `python3 scripts/test-claude-setup.py` from a built checkout.
+
+### Central installation (published versions only)
 
 Install one machine-wide version for all projects:
 
@@ -103,14 +145,16 @@ For a central version pin, install the exact version again, such as `npm install
 
 ### How `setup` works
 
-`setup` plans providers and clients in a single pass. It prints a complete, secret-free plan and asks for **one confirmation covering the whole plan**. Only then does it execute, always in the same order: the project `.env`, the ignore rule, then Claude Code, Codex, and Pi.
+`setup` plans providers and clients in a single pass. It prints a complete, secret-free plan and asks for **one confirmation covering the whole plan**. Before storing credentials, it protects `.env` and its temporary file in `.gitignore`. In Git, setup verifies both files are untracked and effectively ignored. It then configures the state file and selected clients.
+
+Images and text attachments are opt-in (`include_images` and `include_text_attachments` both default to `false`). Each request allows up to 20 files and 10 MiB total, including Azure child items. Jira returns the newest comments and flags incomplete results. Text redaction covers configured credentials and common secret patterns; it does not inspect the visual contents of images.
 
 ```bash
 ticket-analyzer-mcp setup
 ticket-analyzer-mcp setup --dry-run --providers trello,jira --clients claude,codex,pi
 ```
 
-`--dry-run` prints the same plan and writes nothing, spawning no child process. It needs `--providers` and `--clients` because it never prompts; both accept comma-separated values (`trello`, `jira`, `azure` and `claude`, `codex`, `pi`), and either flag can also be used on its own to skip that prompt in a normal run. `--configure-clients` is still accepted as a compatibility alias, but it no longer changes anything: client configuration is part of the normal flow.
+`--dry-run` prints the same plan and writes nothing, spawning no child process. The Git index is checked when applying the plan. Specify `--providers` and `--clients` to preview both groups; both accept comma-separated values (`trello`, `jira`, `azure` and `claude`, `codex`, `pi`), and either flag can also be used on its own to skip that prompt in a normal run. `--configure-clients` is still accepted as a compatibility alias, but it no longer changes anything: client configuration is part of the normal flow.
 
 Before proposing a change, the manager inspects what already exists and classifies it as owned, matching, foreign, absent, or unknown. Adopting a matching registration or replacing a foreign one takes an explicit decision, and removing anything has to be asked for explicitly. An unknown state is never permission to act: the manager stops and explains how to recover by hand.
 
@@ -124,4 +168,4 @@ The manager owns only Claude's `ticket-analyzer` project MCP registration and bi
 
 ### Manual recovery
 
-If a client is unavailable, `setup` reports it as blocked, or its state came back unknown, use the relevant detailed guide to recover or update it: [Claude Code and agent workflow](docs/agent-workflow.md), [Codex](docs/codex-install.md), or [Pi](docs/pi-install.md). `setup` never replaces an existing registration without an explicit decision. Do not use checkouts or local package paths.
+If a client is unavailable, `setup` reports it as blocked, or its state came back unknown, use the relevant detailed guide to recover or update it: [Claude Code and agent workflow](docs/agent-workflow.md), [Codex](docs/codex-install.md), or [Pi](docs/pi-install.md). `setup` never replaces an existing registration without an explicit decision.

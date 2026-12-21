@@ -246,6 +246,7 @@ describe("setup manager PR 1 guardrails", () => {
 
   test("plans only the exact root-sidecar ignore rule while preserving style", async () => {
     expect(SIDECAR_IGNORE_RULE).toBe("/.ticket-analyzer/setup-state.json");
+    expect(inspectSidecarIgnoreRule(".next/\nnode_modules/\n.env*\n!.env.example\n*.tsbuildinfo\n")).toMatchObject({ safe: true, action: "append" });
     expect(inspectSidecarIgnoreRule(SIDECAR_IGNORE_RULE)).toMatchObject({ safe: true, action: "existing" });
     expect(planSidecarIgnoreRule("keep\r\n")).toMatchObject({ safe: true, action: "append", after: `keep\r\n${SIDECAR_IGNORE_RULE}\r\n` });
     expect(planSidecarIgnoreRule("keep")).toMatchObject({ safe: true, action: "append", after: `keep\n${SIDECAR_IGNORE_RULE}` });
@@ -376,27 +377,27 @@ describe("setup manager PR 1 guardrails", () => {
   describe("PR 4 Claude project-MCP reconciliation", () => {
         const root = "/repo";
         const canonical = { registrationId: "ticket-analyzer", scope: "project", command: "ticket-analyzer-mcp", envFile: "/repo/.env" };
-        const adapterFor = ({ output = JSON.stringify({ name: "ticket-analyzer", scope: "project", command: "ticket-analyzer-mcp", env: { TICKET_ANALYZER_ENV_FILE: "/repo/.env" } }), config = { safe: true, tracked: false }, executable = "/bin/claude" } = {}) => new ClaudeAdapter({
+        const adapterFor = ({ observed = canonical, config = { safe: true, tracked: false, observed }, executable = "/bin/claude" } = {}) => new ClaudeAdapter({
           resolveExecutable: async () => executable,
-          runCommand: async () => ({ stdout: output, stderr: "" }),
+          runCommand: async () => { throw new Error("Discovery must not execute client commands"); },
           inspectProjectConfig: async () => config,
         });
 
-        test("classifies fixture-pinned owned, matching, foreign, and safe unknown Claude registrations", async () => {
+        test("classifies project-scoped owned, matching, foreign, and safe unknown Claude registrations", async () => {
           const matching = await adapterFor().discover({ root });
           const state = buildOwnershipState(root, { claude: canonical });
           const owned = await adapterFor().discover({ root, state });
-          const foreign = await adapterFor({ output: JSON.stringify({ name: "ticket-analyzer", scope: "project", command: "other", env: {} }) }).discover({ root });
+          const foreign = await adapterFor({ observed: { ...canonical, command: "other" } }).discover({ root });
           const unknown = await Promise.all([
-            adapterFor({ executable: null }).discover({ root }), adapterFor({ output: "[]" }).discover({ root }),
+            adapterFor({ executable: null }).discover({ root }), adapterFor({ config: { safe: false } }).discover({ root }),
             adapterFor({ config: { safe: false, reason: "unsafe .mcp.json" } }).discover({ root }), adapterFor({ config: { safe: true, tracked: true } }).discover({ root }),
           ]);
           expect([matching.classification, owned.classification, foreign.classification]).toEqual(["matching", "owned", "foreign"]);
           for (const result of unknown) expect(result).toMatchObject({ classification: "unknown", recovery: expect.stringMatching(/manual/i) });
         });
 
-        test("classifies a fixture-pinned absent registration as addable", async () => {
-          const adapter = adapterFor({ output: "null" });
+        test("classifies an absent registration as addable", async () => {
+          const adapter = adapterFor({ observed: { absent: true } });
           const absent = await adapter.discover({ root });
           const operation = adapter.buildOperation({ discovery: absent });
           expect(absent).toMatchObject({ classification: "absent", observed: { absent: true } });
@@ -412,7 +413,7 @@ describe("setup manager PR 1 guardrails", () => {
         test("requires explicit adoption or replacement and renders only shell-free project MCP argv", async () => {
           const adapter = adapterFor();
           const matching = await adapter.discover({ root });
-          const foreign = await adapterFor({ output: JSON.stringify({ name: "ticket-analyzer", scope: "project", command: "other", env: {} }) }).discover({ root });
+          const foreign = await adapterFor({ observed: { ...canonical, command: "other" } }).discover({ root });
           expect(adapter.buildOperation({ discovery: matching })).toMatchObject({ blocked: true });
           expect(adapter.buildOperation({ discovery: matching, decision: "adopt" })).toMatchObject({ kind: "adopt", argv: [] });
           expect(adapter.buildOperation({ discovery: foreign })).toMatchObject({ blocked: true });
@@ -862,7 +863,7 @@ describe("setup manager PR 1 guardrails", () => {
         inspectProjectConfig: async () => ({ safe: true, tracked: false }),
         readCodexConfig: async () => "",
       });
-      expect(result).toBe(0);
+      expect(result).toBe(1);
       const text = output.join(" ");
       expect(text).toMatch(/Client claude: add/i);
       expect(text).toMatch(/codex/i);
@@ -919,7 +920,7 @@ describe("setup manager PR 1 guardrails", () => {
 
     test("writes the edited env bytes through the atomic writer and skips the stage without provider work", async () => {
       const writeEnvFile = jest.fn();
-      await run({ selections: { providers: ["trello"], clients: [] }, providerValues: { trello: { TRELLO_API_KEY: "key" } }, writeEnvFile });
+      await run({ selections: { providers: ["trello"], clients: [] }, providerValues: { trello: { TRELLO_API_KEY: "key", TRELLO_TOKEN: "fake-token" } }, writeEnvFile });
       const preparation = writeEnvFile.mock.calls[0][0];
       expect(preparation).toMatchObject({ operation: "atomic-write", target: resolveManagedEnvPath(root), mode: 0o600 });
       expect(preparation.content).toContain('TRELLO_API_KEY="key"');
@@ -949,7 +950,7 @@ describe("setup manager PR 1 guardrails", () => {
     test("keeps provider secrets out of the failure report", async () => {
       const { text } = await run({
         selections: { providers: ["trello"], clients: [] },
-        providerValues: { trello: { TRELLO_TOKEN: "super-secret-token" } },
+        providerValues: { trello: { TRELLO_API_KEY: "key", TRELLO_TOKEN: "super-secret-token" } },
         writeEnvFile: async () => { throw new Error("denied writing super-secret-token"); },
       });
       expect(text).not.toContain("super-secret-token");
@@ -983,7 +984,7 @@ describe("setup manager PR 1 guardrails", () => {
         ensureIgnoreRule: async () => {},
         writeOwnership: async () => {},
       });
-      expect(code).toBe(0);
+      expect(code).toBe(1);
       expect(record).toEqual(["claude"]);
       expect(text).toMatch(/Pi stays manual/);
       expect(blocked.execute).not.toHaveBeenCalled();
@@ -1009,7 +1010,7 @@ describe("setup manager PR 1 guardrails", () => {
         runCommand,
       });
       expect(result).toBe(0);
-      expect(runCommand).toHaveBeenCalledWith("/bin/claude", ["mcp", "get", "ticket-analyzer", "--scope", "project", "--output", "json"], expect.objectContaining({ shell: false, cwd: root }));
+      expect(runCommand).not.toHaveBeenCalled();
       expect(output.join(" ")).toMatch(/Client claude: add/i);
     });
 
@@ -1029,7 +1030,7 @@ describe("setup manager PR 1 guardrails", () => {
         inspectProjectConfig: async () => ({ safe: true, tracked: false }),
       });
       expect(result).toBe(0);
-      expect(runCommand).toHaveBeenCalledWith("/bin/claude", ["mcp", "get", "ticket-analyzer", "--scope", "project", "--output", "json"], expect.objectContaining({ shell: false, cwd: root }));
+      expect(runCommand).not.toHaveBeenCalled();
       expect(output.join(" ")).toMatch(/Client claude: add/i);
       expect(output.join(" ")).not.toMatch(/plugin|marketplace|AGENTS/i);
     });
@@ -1121,4 +1122,11 @@ describe("setup manager PR 1 guardrails", () => {
       expect(execute).toHaveBeenCalledTimes(1);
     });
   });
+});
+
+test("does not expose unrelated Codex configuration in a setup plan", () => {
+  const op = { client: "codex", kind: "add", before: 'database = "private-marker"', after: "private-marker", diff: "+private-marker" };
+  const plan = buildPlan({ root: "/repo", clientOperations: [op], operations: [op] });
+  expect(JSON.stringify(plan)).not.toContain("private-marker");
+  expect(renderPlan(plan)).not.toContain("private-marker");
 });

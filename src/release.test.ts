@@ -82,7 +82,7 @@ describe("3.0.0 release metadata and guidance", () => {
   });
 
   test("generates the confirmed Claude marketplace command", () => {
-    const skill = read("skills/setup/SKILL.md");
+    const skill = read("skills/setup/references/distribution.md");
 
     expect(skill).toContain("claude plugin marketplace add ocampott/ticket-analyzer-mcp");
     expect(skill).toContain("claude plugin install ticket-analyzer@ticket-analyzer-mcp");
@@ -90,7 +90,7 @@ describe("3.0.0 release metadata and guidance", () => {
     expect(skill).not.toContain("--repo ocampott/ticket-analyzer-mcp");
   });
 
-  test("requires global npm distribution for every active user setup and install guide", () => {
+  test("keeps published installation examples separate from the local checkout", () => {
     const forbiddenLocalCommands = [
       /node\s+\/absolute\/path\/to\/ticket-analyzer-mcp/,
       /pi install -l \/absolute\/path\/to\/ticket-analyzer-mcp/,
@@ -111,17 +111,26 @@ describe("3.0.0 release metadata and guidance", () => {
     }
   });
 
-  test("keeps CLI setup published-only and removes local package-root logic", () => {
+  test("exposes an explicit local Claude setup without changing published defaults", () => {
     const cli = read("bin/cli.js");
 
     expect(cli).not.toContain("npx");
     expect(cli).toContain("TICKET_ANALYZER_ENV_FILE");
     expect(cli).not.toMatch(/packageRoot|PACKAGE_ROOT|resolvePackageRoot|isPublishedPackageRoot|fileURLToPath/);
     expect(cli).not.toContain("pm-mcp.js");
+    expect(cli).toContain("--local");
+    for (const doc of ["README.md", "skills/setup/SKILL.md", "docs/agent-workflow.md"]) {
+      const guidance = read(doc);
+      expect(guidance).toContain('node "$PM_MCP/bin/pm-mcp.js" setup --local');
+      expect(guidance).toContain("--clients claude");
+      expect(guidance).toContain("--plugin-dir");
+      expect(guidance).toContain("/mcp");
+      expect(guidance).not.toMatch(/never use a checkout|do not use checkouts/i);
+    }
   });
 
   test("pins the published package names where the setup manager now owns them", () => {
-    expect(read("skills/setup/SKILL.md")).toContain("pi install -l npm:ticket-analyzer-mcp@3.0.0");
+    expect(read("skills/setup/references/distribution.md")).toContain("pi install -l npm:ticket-analyzer-mcp@3.0.0");
     expect(read("bin/setup-adapters.js")).toContain('export const PI_PACKAGE_NAME = "ticket-analyzer-mcp"');
     expect(read("bin/setup-files.js")).toContain('export const CODEX_COMMAND = "ticket-analyzer-mcp"');
   });

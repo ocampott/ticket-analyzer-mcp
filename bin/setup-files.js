@@ -1,4 +1,5 @@
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { mkdir as nativeMkdir, open as nativeOpen, readFile as nativeReadFile, rename as nativeRename, rm as nativeRm } from "node:fs/promises";
 
 export const PROVIDER_ENV_VARS = Object.freeze({
@@ -43,7 +44,7 @@ const parts = (content) => {
 };
 const redacted = (line, key) => {
   const match = assignment.exec(line);
-  return match ? `${match[1]}${key}${match[3]}[redacted]${splitValue(match[4]).tail}` : `${key}=[redacted]`;
+  return match ? `${match[1]}${key}${match[3]}[redacted]` : `${key}=[redacted]`;
 };
 
 export function resolveManagedEnvPath(root) {
@@ -159,6 +160,7 @@ export async function prepareAtomicWrite({ root, target, before, editResult, mod
   return preparation;
 }
 
+export const LOCAL_SERVER_ENTRY = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 export const SIDECAR_RELATIVE_PATH = ".ticket-analyzer/setup-state.json";
 export const SIDECAR_IGNORE_RULE = "/.ticket-analyzer/setup-state.json";
 const SIDECAR_CLIENT_KEYS = {
@@ -175,10 +177,19 @@ const missingFile = (error) => error?.code === "ENOENT";
 const sidecarPath = (root) => path.join(root, SIDECAR_RELATIVE_PATH);
 const fsMethod = (filesystem, name, fallback) => filesystem?.[name] ?? fallback;
 
+function clientKeys(client, record) {
+  const keys = SIDECAR_CLIENT_KEYS[client];
+  return client === "claude" && record?.entry !== undefined ? [...keys, "entry"] : keys;
+}
+
 function validateClientRecord(client, record, root) {
-  if (!isPlainObject(record) || !exactKeys(record, SIDECAR_CLIENT_KEYS[client])) return stateError(`Invalid ${client} ownership record.`);
-  if (SIDECAR_CLIENT_KEYS[client].some((key) => typeof record[key] !== "string")) return stateError(`Invalid ${client} ownership record types.`);
-  if (client === "claude" && (record.registrationId !== "ticket-analyzer" || record.scope !== "project" || record.command !== "ticket-analyzer-mcp" || record.envFile !== canonicalEnv(root))) return stateError("Claude ownership record does not match the canonical project binding.");
+  const keys = clientKeys(client, record);
+  if (!isPlainObject(record) || !exactKeys(record, keys)) return stateError(`Invalid ${client} ownership record.`);
+  if (keys.some((key) => typeof record[key] !== "string")) return stateError(`Invalid ${client} ownership record types.`);
+  const validCommand = record.entry === undefined
+    ? record.command === "ticket-analyzer-mcp"
+    : record.command === process.execPath && record.entry === LOCAL_SERVER_ENTRY;
+  if (client === "claude" && (record.registrationId !== "ticket-analyzer" || record.scope !== "project" || !validCommand || record.envFile !== canonicalEnv(root))) return stateError("Claude ownership record does not match the canonical project binding.");
   if (client === "codex" && (record.configPath !== CODEX_RELATIVE_CONFIG_PATH || record.table !== CODEX_TARGET_TABLE || record.command !== CODEX_COMMAND || record.envFile !== canonicalEnv(root))) return stateError("Codex ownership record does not match the canonical project binding.");
   if (client === "pi" && (record.settingsPath !== ".pi/settings.json" || record.packageName !== "ticket-analyzer-mcp" || !/^npm:ticket-analyzer-mcp@[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/.test(record.packageSpec) || record.scope !== "local" || record.environmentBinding !== "runtime-cwd-env")) return stateError("Pi ownership record does not match the canonical project binding.");
   return { safe: true };
@@ -197,7 +208,7 @@ export function buildOwnershipState(projectRoot, clients = {}) {
   const state = { schemaVersion: 1, projectRoot, clients: {} };
   for (const client of Object.keys(clients)) {
     if (!Object.hasOwn(SIDECAR_CLIENT_KEYS, client)) throw new Error(`Unsupported ownership client: ${client}`);
-    state.clients[client] = Object.fromEntries(SIDECAR_CLIENT_KEYS[client].map((key) => [key, clients[client]?.[key]]));
+    state.clients[client] = Object.fromEntries(clientKeys(client, clients[client]).map((key) => [key, clients[client]?.[key]]));
   }
   const result = validateOwnershipState(state, projectRoot);
   if (!result.safe) throw new Error(result.reason);
@@ -313,14 +324,17 @@ export async function atomicTextWrite({ root, target, before, after, filesystem,
   try { current = String(await fsMethod(filesystem, "readFile", nativeReadFile)(absoluteTarget, "utf8")); } catch (error) { if (!missingFile(error)) throw error; }
   if (before !== undefined && current !== before) throw new Error(`Atomic source changed before writing: ${absoluteTarget}`);
   let handle;
+  let created = false;
   try {
     handle = await fsMethod(filesystem, "open", nativeOpen)(absoluteTemp, "wx", mode);
+    created = true;
     await handle.writeFile(after, "utf8");
     await handle.sync();
     await handle.chmod?.(mode);
     await handle.close();
     handle = null;
     await fsMethod(filesystem, "rename", nativeRename)(absoluteTemp, absoluteTarget);
+    created = false;
     const syncDirectory = filesystem.fsyncDirectory ?? (async (directory) => {
       const directoryHandle = await nativeOpen(directory, "r");
       try { await directoryHandle.sync(); } finally { await directoryHandle.close(); }
@@ -328,7 +342,7 @@ export async function atomicTextWrite({ root, target, before, after, filesystem,
     try { await syncDirectory(path.dirname(absoluteTarget)); } catch (error) { if (!["ENOTSUP", "EINVAL", "EISDIR"].includes(error?.code)) throw error; }
   } catch (error) {
     await handle?.close?.().catch?.(() => {});
-    await fsMethod(filesystem, "rm", nativeRm)(absoluteTemp, { force: true }).catch?.(() => {});
+    if (created) await fsMethod(filesystem, "rm", nativeRm)(absoluteTemp, { force: true }).catch?.(() => {});
     throw error;
   }
   return { safe: true, target: absoluteTarget };
@@ -350,7 +364,7 @@ export async function persistOwnershipAfterSuccess({ action, state, write }) {
   return { updated: true, state };
 }
 
-const comparable = (client, value) => value && SIDECAR_CLIENT_KEYS[client].every((key) => value[key] === undefined || typeof value[key] === "string") ? Object.fromEntries(SIDECAR_CLIENT_KEYS[client].filter((key) => value[key] !== undefined).map((key) => [key, value[key]])) : null;
+const comparable = (client, value) => value && clientKeys(client, value).every((key) => value[key] === undefined || typeof value[key] === "string") ? Object.fromEntries(clientKeys(client, value).filter((key) => value[key] !== undefined).map((key) => [key, value[key]])) : null;
 const sameFacts = (left, right) => left && right && Object.keys(left).every((key) => left[key] === right[key]) && Object.keys(right).every((key) => left[key] === right[key]);
 
 export function classifyOwnership({ client, state, observed, canonical }) {
@@ -379,6 +393,12 @@ export function inspectSidecarIgnoreRule(content) {
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
+    // Ignore only patterns that cannot match the sidecar or either path component.
+    const pattern = trimmed.replace(/^!?\/?/, "").replace(/\/$/, "");
+    const prefix = pattern.split(/[\\*?\[]/, 1)[0];
+    const targets = [SIDECAR_RELATIVE_PATH, ".ticket-analyzer", "setup-state.json"];
+    if (!trimmed.includes("\\") && prefix && !targets.some((target) => target.startsWith(prefix))) continue;
+    if (/^\*\.[\w-]+$/.test(pattern) && !targets.some((target) => target.endsWith(pattern.slice(1)))) continue;
     if (trimmed === SIDECAR_IGNORE_RULE) { exact += 1; continue; }
     if (trimmed.startsWith("!") || /[\\*?\[\]]/.test(trimmed) || /(?:\.ticket-analyzer|setup-state\.json)/.test(trimmed) || trimmed.endsWith("/")) return stateError("The root ignore rules contain an ambiguous sidecar-related pattern.");
   }

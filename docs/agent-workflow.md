@@ -4,7 +4,9 @@
 
 ## Secure setup and central distribution
 
-Install one machine-wide published CLI version:
+For a local Claude checkout, build with `npm ci --ignore-scripts` and `npm run build` and set `PM_MCP` to its absolute path. In a separate interactive terminal at the consumer root, run `node "$PM_MCP/bin/pm-mcp.js" setup --local --providers trello --clients claude`. One provider is enough. Approve the expected project server inside Claude Code, then check `/mcp`. This mode needs neither a global package nor `--plugin-dir`. Do not register the same server twice.
+
+For the published distribution instead, install one available machine-wide version:
 
 ```bash
 npm install --global ticket-analyzer-mcp@3.0.0
@@ -18,7 +20,7 @@ ticket-analyzer-mcp setup
 
 Setup writes selected credentials to the ignored project-local `.env`, preserves unrelated keys, and never prints secrets. Users update the central version with `npm update --global ticket-analyzer-mcp`; reinstall an exact global version to pin it. The alternative `npm install ticket-analyzer-mcp@3.0.0` is isolated to one project.
 
-Providers and clients are planned in one pass. Setup prints a complete, secret-free plan and asks for one confirmation covering the whole plan, then executes in a fixed order: the project `.env`, the ignore rule, then `claude`, `codex`, and `pi`.
+Providers and clients are planned in one pass. Setup prints a complete, secret-free plan and asks for one confirmation covering the whole plan, protects the project `.env` before writing it, then processes the selected clients.
 
 ```bash
 ticket-analyzer-mcp setup --dry-run --providers trello,jira --clients claude,codex,pi
@@ -42,7 +44,7 @@ ticket-analyzer-mcp status
 ticket-analyzer-mcp doctor
 ```
 
-Setup and client adapters never use a checkout or filesystem package path. The no-argument command starts the MCP server over stdio. `doctor` checks Node, `.env`, provider completeness, and live connections. `status` checks only local configuration completeness and never calls a provider.
+Only explicit local Claude setup binds the checkout. The no-argument command starts the MCP server over stdio. `doctor` checks Node, `.env`, provider completeness, and live connections. `status` checks only local configuration completeness and never calls a provider.
 
 ## Environment behavior
 

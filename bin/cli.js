@@ -5,7 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { checkbox, confirm, input as inquirerInput, password } from "@inquirer/prompts";
 import dotenv from "dotenv";
-import { CLIENT_EXECUTION_ORDER, setupCommand as runSetupManager } from "./setup-manager.js";
+import { CLIENT_EXECUTION_ORDER, resolveProjectRoot, setupCommand as runSetupManager } from "./setup-manager.js";
 import { PROVIDER_ENV_VARS } from "./setup-files.js";
 
 const VERSION = "3.0.0";
@@ -73,27 +73,31 @@ export function parseSetupArgs(args) {
       const values = [...new Set((raw ?? "").split(",").map((value) => value.trim()).filter(Boolean))];
       if (values.length === 0) throw new Error(`Invalid setup argument: ${name} needs a comma-separated value`);
       const unknown = values.find((value) => !flag.allowed.includes(value));
-      if (unknown) throw new Error(`Invalid setup argument: ${name} does not accept ${unknown}`);
+      if (unknown) throw new Error(`Invalid setup argument: unsupported value for ${name}`);
       selections[flag.key] = values;
       continue;
     }
-    if (arg !== "--configure-clients" && arg !== "--dry-run") {
-      throw new Error(`Invalid setup argument: ${arg}`);
+    if (arg !== "--configure-clients" && arg !== "--dry-run" && arg !== "--local") {
+      throw new Error("Invalid setup argument: unknown option");
     }
     if (seen.has(arg)) throw new Error(`Invalid setup argument: duplicate ${arg}`);
     seen.add(arg);
   }
+  const local = seen.has("--local") ? { local: true } : {};
   const configureClients = seen.has("--configure-clients");
   const dryRun = seen.has("--dry-run");
   // Omitted entirely rather than defaulted, because an empty selection object would
   // suppress the interactive prompts instead of falling through to them.
-  if (Object.keys(selections).length === 0) return { configureClients, dryRun };
-  return { configureClients, dryRun, selections };
+  if (Object.keys(selections).length === 0) return { ...local, configureClients, dryRun };
+  return { ...local, configureClients, dryRun, selections };
 }
 
 const CLIENT_ENV_KEYS = new Set([
   "PATH",
   "HOME",
+  "CLAUDE_CONFIG_DIR",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+  "DISABLE_AUTOUPDATER",
   "USERPROFILE",
   "APPDATA",
   "LOCALAPPDATA",
@@ -279,14 +283,13 @@ function reportSetupCompleteness(stdout, values) {
 
 async function loadCommandEnvironment(options) {
   const env = options.env ?? process.env;
-  const filePath = resolveEnvFilePath(options.cwd, env);
+  const cwd = options.cwd ?? process.cwd();
+  const root = env[ENV_FILE_VARIABLE]?.trim() ? cwd : (await resolveProjectRoot(cwd).catch(() => null))?.canonicalRoot ?? cwd;
+  const filePath = resolveEnvFilePath(root, env);
   const file = await readExistingEnv(filePath);
   const values = { ...file.values };
   for (const [name, value] of Object.entries(env)) {
     if (typeof value === "string") values[name] = value;
-  }
-  for (const [name, value] of Object.entries(file.values)) {
-    if (env[name] === undefined) env[name] = value;
   }
   return { env, values, filePath, file };
 }
@@ -306,6 +309,7 @@ export async function statusCommand(options = {}) {
   const stdout = options.stdout ?? process.stdout;
   const { values, filePath, file } = await loadCommandEnvironment(options);
   writeOutput(stdout, `ticket-analyzer-mcp ${VERSION} local status`);
+  writeOutput(stdout, "Configuration only; Claude approval and provider connections are not checked.");
   writeOutput(stdout, `Node.js: ${process.version}`);
   writeOutput(stdout, `.env: ${file.exists ? `found at ${filePath}` : `not found at ${filePath}`}`);
   for (const provider of Object.keys(PROVIDERS)) {
@@ -322,6 +326,9 @@ export async function doctorCommand(options = {}) {
 
   let providerStatus = options.providerStatus;
   if (!providerStatus) {
+    for (const key of PROVIDER_SECRET_KEYS) {
+      if (process.env[key] === undefined && typeof values[key] === "string") process.env[key] = values[key];
+    }
     providerStatus = {
       trello: async () => (await import("../dist/trello.js")).getTrelloStatus(),
       jira: async () => (await import("../dist/jira.js")).getJiraStatus(),
@@ -333,8 +340,8 @@ export async function doctorCommand(options = {}) {
     let response;
     try {
       response = await providerStatus[provider]?.();
-    } catch (error) {
-      response = { configured: true, connected: false, error: error instanceof Error ? error.message : String(error) };
+    } catch {
+      response = { configured: true, connected: false, error: "Connection check failed" };
     }
     const local = localStatus(values, provider);
     const safeResponse = response && typeof response === "object" ? { ...response } : {};
@@ -358,6 +365,7 @@ function helpText() {
     "  ticket-analyzer-mcp              Start the MCP server over stdio",
     "  ticket-analyzer-mcp setup        Plan and confirm project-scoped provider and client setup",
     "      --configure-clients          Compatibility alias for unified setup",
+    "      --local                 Bind Claude Code to this built checkout instead of the global command",
     "      --providers a,b               Select providers up front (trello, jira, azure)",
     "      --clients a,b                 Select clients up front (claude, codex, pi)",
     "      --dry-run                     Show the complete redacted plan without mutations; needs the flags above",
@@ -374,7 +382,7 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
   const stderr = options.stderr ?? process.stderr;
   if (command === "--help" || command === "-h" || command === "help") {
     if (commandArgs.length > 0) {
-      writeOutput(stderr, `Invalid argument for ${command}: ${commandArgs[0]}. Run with --help for usage.`);
+      writeOutput(stderr, `Invalid argument for ${command}. Run with --help for usage.`);
       return 1;
     }
     writeOutput(stdout, helpText());
@@ -402,7 +410,7 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
   }
   if (command === "doctor" || command === "status") {
     if (commandArgs.length > 0) {
-      writeOutput(stderr, `Invalid argument for ${command}: ${commandArgs[0]}. Run with --help for usage.`);
+      writeOutput(stderr, `Invalid argument for ${command}. Run with --help for usage.`);
       return 1;
     }
     if (command === "doctor") await doctorCommand(options);
@@ -410,7 +418,7 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
     return 0;
   }
   if (command) {
-    writeOutput(stderr, `Unknown command: ${command}. Run with --help for usage.`);
+    writeOutput(stderr, "Unknown command. Run with --help for usage.");
     return 1;
   }
   if (options.startServer) return options.startServer();
