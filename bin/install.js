@@ -1,8 +1,12 @@
 import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import process from "node:process";
 import { LOCAL_SERVER_ENTRY } from "./setup-files.js";
 
 const SERVER_NAME = "ticket-analyzer";
+// Claude resolves project and local registrations from the working directory, and they shadow the
+// user one. Running the client CLIs from the temp directory keeps the probe about this machine.
+const NEUTRAL_CWD = tmpdir();
 const ABSENT = /No MCP server named/i;
 const PI_MANUAL_STEP =
   "Pi is not registered by this command. Install its package yourself: pi install npm:ticket-analyzer-mcp@<version> (see docs/pi-install.md).";
@@ -64,7 +68,7 @@ async function inspect(name, { executable, node, entry, run, env }) {
   const client = CLIENTS[name];
   let stdout;
   try {
-    ({ stdout } = await run(executable, client.probe, { env }));
+    ({ stdout } = await run(executable, client.probe, { env, cwd: NEUTRAL_CWD }));
   } catch (error) {
     if (ABSENT.test(error?.message ?? "")) return { state: "absent" };
     return { state: "error", reason: error?.message ?? String(error) };
@@ -147,7 +151,7 @@ export async function installCommand(options = {}) {
   }
   for (const target of pending) {
     try {
-      await run(target.executable, CLIENTS[target.name].add(node, entry), { env });
+      await run(target.executable, CLIENTS[target.name].add(node, entry), { env, cwd: NEUTRAL_CWD });
       const after = await inspect(target.name, { ...context, executable: target.executable });
       if (after.state !== "same") throw new Error("the registration did not read back as expected");
       say(`${target.name}: registered. Restart ${CLIENTS[target.name].label} to load it.`);

@@ -1,4 +1,5 @@
 import { jest } from "@jest/globals";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { installCommand, parseInstallArgs } from "./install.js";
 
@@ -49,6 +50,13 @@ describe("parseInstallArgs", () => {
 });
 
 describe("installCommand", () => {
+  test("runs every client command from a neutral directory so a registration in the current project cannot shadow the user one", async () => {
+    const h = harness({ responses: { "claude get": [CLAUDE_ABSENT, claudeGet("User config", NODE, ENTRY)], "codex get": [CODEX_ABSENT, codexGet(NODE, [ENTRY])] } });
+    expect(await installCommand(h.options)).toBe(0);
+    expect(h.runCommand.mock.calls).toHaveLength(6);
+    for (const [, , options] of h.runCommand.mock.calls) expect(options.cwd).toBe(tmpdir());
+  });
+
   test("registers every client found on PATH at user scope, with no --env and no secrets", async () => {
     const h = harness({ responses: { "claude get": [CLAUDE_ABSENT, claudeGet("User config", NODE, ENTRY)], "codex get": [CODEX_ABSENT, codexGet(NODE, [ENTRY])] } });
     expect(await installCommand(h.options)).toBe(0);
