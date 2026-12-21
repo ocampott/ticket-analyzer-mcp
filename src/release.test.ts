@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -22,34 +23,123 @@ const ACTIVE_USER_DOCS = [
   "skills/setup/SKILL.md",
 ];
 
-// The suites run against the working tree, where every module exists. Only the packed
-// tarball can prove that `files` still covers what the binary actually imports.
 function packedFiles(): string[] {
   const output = execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: repoRoot, encoding: "utf8" });
   return (JSON.parse(output) as Array<{ files: Array<{ path: string }> }>)[0].files.map((entry) => entry.path);
 }
 
-function reachableFrom(entry: string): Set<string> {
-  const reachable = new Set<string>();
-  const pending = [entry];
-  while (pending.length > 0) {
-    const current = pending.pop() as string;
-    if (reachable.has(current)) continue;
-    reachable.add(current);
-    for (const [, specifier] of read(current).matchAll(/from\s+"(\.[^"]+)"/g)) {
-      pending.push(path.posix.join(path.posix.dirname(current), specifier));
-    }
+const BUNDLES = ["dist/index.js", "dist/cli.js", "dist/pi-extension.js"];
+
+// These guards check the build output, which CI produces before testing.
+function requireBuild(): void {
+  for (const file of [...BUNDLES, "dist/THIRD_PARTY_LICENSES.txt"]) {
+    if (!existsSync(`${repoRoot}/${file}`)) throw new Error(`${file} is missing: run "npm run build" before the tests`);
   }
-  return reachable;
 }
 
-describe("published package completeness", () => {
-  test("ships every module the binary imports", () => {
-    const published = new Set(packedFiles());
-    const entry = (packageJson("package.json").bin as Record<string, string>)["ticket-analyzer-mcp"];
+function rpc(messages: object[], entry = `${repoRoot}/dist/index.js`): Promise<Array<Record<string, any>>> {
+  return new Promise((resolve, reject) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "pm-mcp-rpc-"));
+    const child = spawn("node", [entry], { cwd, env: { PATH: process.env.PATH } });
+    const replies: Array<Record<string, any>> = [];
+    let buffered = "";
+    const timer = setTimeout(() => { child.kill(); reject(new Error("server did not answer in time")); }, 15000);
+    child.stdout.on("data", (chunk) => {
+      buffered += chunk;
+      const lines = buffered.split("\n");
+      buffered = lines.pop() as string;
+      for (const line of lines) if (line.trim()) replies.push(JSON.parse(line));
+      if (replies.length === messages.filter((message) => "id" in message).length) child.kill();
+    });
+    child.on("error", reject);
+    child.on("close", () => { clearTimeout(timer); rmSync(cwd, { recursive: true, force: true }); resolve(replies); });
+    for (const message of messages) child.stdin.write(`${JSON.stringify(message)}\n`);
+  });
+}
 
-    for (const module of reachableFrom(entry)) {
-      expect([module, published.has(module)]).toEqual([module, true]);
+describe("published package layout", () => {
+  test("declares no runtime dependencies", () => {
+    const manifest = packageJson("package.json");
+    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+      expect([field, manifest[field] ?? {}]).toEqual([field, {}]);
+    }
+  });
+
+  test("ships the bundles and notices, and none of the sources or build by-products", () => {
+    const published = packedFiles();
+
+    for (const file of [...BUNDLES, "dist/THIRD_PARTY_LICENSES.txt"]) expect([file, published.includes(file)]).toEqual([file, true]);
+    expect(published.filter((file) => /\.(map|d\.ts)$|\.test\.|^(bin|extensions|node_modules)\//.test(file))).toEqual([]);
+  });
+
+  test("points the binary and the Pi manifest at the bundles", () => {
+    const manifest = packageJson("package.json");
+    expect(manifest.bin).toEqual({ "ticket-analyzer-mcp": "dist/cli.js" });
+    expect(manifest.main).toBe("dist/index.js");
+    expect((manifest.pi as { extensions: string[] }).extensions).toEqual(["./dist/pi-extension.js"]);
+  });
+
+  test("the bundles run from a folder with no node_modules anywhere near them", async () => {
+    requireBuild();
+    // Inside the checkout a package left out of a bundle still resolves from the repo's
+    // node_modules, so the defect only shows where the published package really runs: alone.
+    const standalone = mkdtempSync(path.join(tmpdir(), "pm-mcp-standalone-"));
+    try {
+      cpSync(`${repoRoot}/dist`, `${standalone}/dist`, { recursive: true });
+      const help = execFileSync("node", [`${standalone}/dist/cli.js`, "--help"], { cwd: standalone, encoding: "utf8" });
+      expect(help).toContain(`ticket-analyzer-mcp ${packageJson("package.json").version}`);
+
+      // No argument starts the server, which the CLI reaches through its runtime path.
+      const [reply] = await rpc(
+        [{ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "release-test", version: "0" } } }],
+        `${standalone}/dist/cli.js`,
+      );
+      expect(reply.result.serverInfo.name).toBe(packageJson("package.json").name);
+
+      const extension = pathToFileURL(`${standalone}/dist/pi-extension.js`).href;
+      const loaded = execFileSync("node", ["--input-type=module", "-e", `const m = await import(${JSON.stringify(extension)}); console.log(typeof m.default);`], { cwd: standalone, encoding: "utf8" });
+      expect(loaded.trim()).toBe("function");
+    } finally {
+      rmSync(standalone, { recursive: true, force: true });
+    }
+  });
+
+  test("the CLI and the Pi extension reach the server by its runtime path, not an inlined copy", () => {
+    requireBuild();
+    // Matched loosely: the build compacts whitespace, so the exact spacing is not part of the contract.
+    const serverByRuntimePath = /new URL\(\s*["']\.\.\/dist\/index\.js["']\s*,\s*import\.meta\.url\s*\)/;
+    for (const file of ["dist/cli.js", "dist/pi-extension.js"]) {
+      expect(read(file)).toMatch(serverByRuntimePath);
+      expect([file, read(file).includes("StdioServerTransport")]).toEqual([file, false]);
+    }
+  });
+
+  test("the built server answers initialize and lists the registered tools", async () => {
+    requireBuild();
+    const replies = await rpc([
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "release-test", version: "0" } } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    ]);
+    const byId = new Map(replies.map((reply) => [reply.id, reply.result]));
+
+    expect(byId.get(1).serverInfo).toEqual({ name: packageJson("package.json").name, version: packageJson("package.json").version });
+    const registered = [...read("src/index.ts").matchAll(/name: "([a-z_]+)",\n\s+description:/g)].map((match) => match[1]);
+    expect(registered.length).toBeGreaterThan(0);
+    expect((byId.get(2).tools as Array<{ name: string }>).map((tool) => tool.name).sort()).toEqual(registered.sort());
+  });
+
+  test("the built CLI prints its usage with the version", () => {
+    requireBuild();
+    const help = execFileSync("node", ["dist/cli.js", "--help"], { cwd: repoRoot, encoding: "utf8" });
+    expect(help).toContain(`ticket-analyzer-mcp ${packageJson("package.json").version}`);
+  });
+
+  test("names the bundled third-party packages in the notices", () => {
+    requireBuild();
+    const notices = read("dist/THIRD_PARTY_LICENSES.txt");
+    for (const name of ["zod", "ajv", "@modelcontextprotocol/sdk", "@inquirer/confirm"]) {
+      expect([name, new RegExp(`^${name}@\\d`, "m").test(notices)]).toEqual([name, true]);
     }
   });
 });
@@ -135,8 +225,8 @@ describe("3.2.1 release metadata and guidance", () => {
     expect(readmeText).toMatch(/once per project/i);
     for (const doc of ["skills/setup/SKILL.md", "docs/agent-workflow.md"]) {
       const guidance = read(doc);
-      expect(guidance).toContain('node "$PM_MCP/bin/pm-mcp.js" install');
-      expect(guidance).toContain('node "$PM_MCP/bin/pm-mcp.js" setup --providers');
+      expect(guidance).toContain('node "$PM_MCP/dist/cli.js" install');
+      expect(guidance).toContain('node "$PM_MCP/dist/cli.js" setup --providers');
       expect(guidance).toContain("--plugin-dir");
       expect(guidance).toMatch(/once per machine/i);
       expect(guidance).toMatch(/once per project/i);
@@ -149,7 +239,6 @@ describe("3.2.1 release metadata and guidance", () => {
     expect(read("bin/setup-files.js")).not.toMatch(/SIDECAR|setup-state|CODEX_/);
     expect(read("bin/setup-manager.js")).not.toMatch(/sidecar|setup-state|\.codex|\.mcp\.json/i);
     expect(packageJson("package.json").files).not.toContain("bin/setup-adapters.js");
-    expect(packageJson("package.json").files).toContain("bin/install.js");
   });
 
   test("uses the globally installed binary in the MCP template without credentials", () => {
@@ -251,7 +340,7 @@ describe("3.2.1 release metadata and guidance", () => {
     expect(tools.length).toBeGreaterThan(0);
     for (const tool of tools) expect([tool, readme.split(`\`${tool}\``).length - 1]).toEqual([tool, 2]);
 
-    const help = execFileSync("node", ["bin/pm-mcp.js", "--help"], { cwd: repoRoot, encoding: "utf8" });
+    const help = execFileSync("node", ["dist/cli.js", "--help"], { cwd: repoRoot, encoding: "utf8" });
     for (const flag of help.match(/--[a-z-]+/g) ?? []) {
       if (flag === "--help") continue;
       expect([flag, readme.includes(flag)]).toEqual([flag, true]);

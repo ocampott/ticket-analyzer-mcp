@@ -17,6 +17,8 @@ export const READ_ONLY_TOOLS = new Set([
   "analyze_ticket",
 ]);
 
+// Resolves to <package root>/dist/index.js from bin/ (checkout) and from dist/ (bundle): it relies on
+// the bundle living in a folder named `dist` directly under the package root.
 const SERVER_PATH = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const EMPTY_PARAMETERS = { type: "object", properties: {} };
 

@@ -9,9 +9,9 @@
 For a local checkout, build with `npm ci --ignore-scripts` and `npm run build` and set `PM_MCP` to its absolute path. This is the way to run a development build:
 
 ```bash
-node "$PM_MCP/bin/pm-mcp.js" install              # once per machine
+node "$PM_MCP/dist/cli.js" install              # once per machine
 cd /path/to/consumer-project
-node "$PM_MCP/bin/pm-mcp.js" setup --providers trello   # once per project, in an interactive terminal
+node "$PM_MCP/dist/cli.js" setup --providers trello   # once per project, in an interactive terminal
 ```
 
 One provider is enough. `install` runs `claude mcp add --scope user ticket-analyzer -- <node> <checkout>/dist/index.js` and/or `codex mcp add ticket-analyzer -- <node> <checkout>/dist/index.js`, never with an `--env` or a secret. The Claude Code plugin (marketplace install or `claude --plugin-dir <checkout>`) already provides the server: for Claude, `install` and the plugin are alternatives, so do not register the same server twice.

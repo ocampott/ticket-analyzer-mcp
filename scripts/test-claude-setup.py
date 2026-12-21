@@ -15,7 +15,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = str(ROOT / "bin/pm-mcp.js")
+CLI = str(ROOT / "dist/cli.js")
 ENTRY = str(ROOT / "dist/index.js")
 NODE = shutil.which("node")
 CLAUDE = shutil.which("claude")
@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory(prefix="claude-mcp-test-") as tmp:
 
     # A different registration is refused and left untouched.
     command(CLAUDE, "mcp", "remove", "ticket-analyzer", "-s", "user", cwd=sandbox)
-    command(CLAUDE, "mcp", "add", "--scope", "user", "ticket-analyzer", "--", NODE, str(ROOT / "bin/pm-mcp.js"), cwd=sandbox)
+    command(CLAUDE, "mcp", "add", "--scope", "user", "ticket-analyzer", "--", NODE, str(ROOT / "dist/cli.js"), cwd=sandbox)
     refused = interactive(INSTALL, [], 1)
     assert "claude mcp remove ticket-analyzer -s user" in refused, refused
     command(CLAUDE, "mcp", "remove", "ticket-analyzer", "-s", "user", cwd=sandbox)
@@ -139,8 +139,9 @@ with tempfile.TemporaryDirectory(prefix="claude-mcp-test-") as tmp:
     server_command = re.search(r"Command: (.+)", registered).group(1).strip()
     server_args = re.search(r"Args: (.+)", registered).group(1).strip().split(" ")
     assert "TICKET_ANALYZER_ENV_FILE" not in env
-    resolved = command(NODE, "-e", "import('" + (ROOT / "dist/env.js").as_uri() + "').then(m => console.log(m.resolveEnvFile()))", cwd=subfolder)
-    assert Path(resolved.strip()).resolve() == (project / ".env").resolve(), "Server would not find the project .env from a subfolder"
+    status = command(NODE, str(CLI), "status", cwd=subfolder)
+    found = re.search(r"\.env: found at (.+)", status)
+    assert found and Path(found.group(1).strip()).resolve() == (project / ".env").resolve(), "Server would not find the project .env from a subfolder"
     reply = command(server_command, *server_args, stdin=json.dumps(INIT) + "\n", cwd=subfolder)
     assert json.loads(reply)["result"]["serverInfo"]["name"] == "ticket-analyzer-mcp"
     print("PASS: credentials-only setup, user-scope install (idempotent, refuses a different entry), subfolder .env discovery and stdio initialize")
