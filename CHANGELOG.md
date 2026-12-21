@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.1] - 2026-12-21
+
+### Changed
+
+- Shortened the README to the quick start, credentials, tools and commands. No code changes.
+
 ## [3.1.0] - 2026-12-21
 
 ### Added

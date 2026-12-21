@@ -4,7 +4,7 @@ description: "Trigger: /ticket-analyzer:setup. Guide the one-time machine instal
 license: "NOASSERTION"
 metadata:
   author: "ocampott"
-  version: "3.1.0"
+  version: "3.1.1"
 disable-model-invocation: true
 user-invocable: true
 ---

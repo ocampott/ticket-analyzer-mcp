@@ -74,38 +74,6 @@ Las imágenes y los adjuntos de texto son opcionales (`include_images` e `includ
 
 `setup` ya no acepta `--clients`, `--local` ni `--configure-clients`: el registro de clientes es de `install`.
 
-### Cómo encuentra las credenciales
-
-- El servidor usa el `.env` de la **raíz del proyecto**, que busca subiendo desde el directorio actual (el ancestro más cercano con `.git`, también en worktrees, o si no con `package.json`). Funciona aunque el cliente se abra en una subcarpeta.
-- Las variables de entorno reales tienen precedencia sobre el `.env`.
-- `TICKET_ANALYZER_ENV_FILE` permite señalar otro archivo.
-- `.env` debe estar ignorado por Git: `setup` lo agrega a `.gitignore`, lo verifica y se niega si el archivo está versionado.
-
-### Problemas frecuentes
-
-| Síntoma | Causa y solución |
-|---------|------------------|
-| `install`: "a different ticket-analyzer registration exists" | Ya hay un `ticket-analyzer` registrado con otro comando (por ejemplo, de una versión anterior que registraba por proyecto). `install` nunca lo reemplaza. Quitarlo con el comando que imprime (`claude mcp remove ticket-analyzer -s <alcance>` o `codex mcp remove ticket-analyzer`) y volver a ejecutar `install`. |
-| Las herramientas responden "credentials not configured" | Falta el `.env` del proyecto o está incompleto. Ejecutar `ticket-analyzer-mcp setup` en la raíz del proyecto, revisar con `status` y reiniciar el cliente. |
-| `command not found` o el servidor no arranca tras cambiar de versión de Node | El registro guarda la ruta absoluta del Node que ejecutó `install`. Quitar el registro y volver a ejecutar `install` con el Node actual. |
-| El cliente no muestra el servidor | Reiniciar el cliente. Si sigue sin aparecer, `claude mcp list` / `codex mcp list` y volver a ejecutar `install`. |
-| `install`: "No supported client ... found on PATH" | Instalar Claude Code o Codex, o usar el plugin de Claude o Pi (ver abajo). |
-| `setup` se niega a escribir | `.env` está versionado o no se puede ignorar. Quitarlo del índice (`git rm --cached .env`), rotar las credenciales expuestas y repetir. |
-
-### Otras formas de ejecutarlo
-
-- **Plugin de Claude Code.** Alternativa a `install` para Claude: `claude plugin marketplace add ocampott/ticket-analyzer-mcp` y `claude plugin install ticket-analyzer@ticket-analyzer-mcp`. **No combinar** con `install` para Claude: el servidor quedaría duplicado. Igual hace falta `setup` en cada proyecto.
-- **Pi.** Instalación manual, ver [docs/pi-install.md](docs/pi-install.md).
-- **Desde el código (desarrollo).** `npm install`, `npm run build`, `npm link`; luego los mismos comandos de arriba. El registro apunta al `dist/index.js` de ese checkout: recompilar y reiniciar el cliente tras cada cambio.
-
-### Actualizar y quitar
-
-- Actualizar: `npm update --global ticket-analyzer-mcp` y reiniciar el cliente. Si cambió la ruta de instalación o de Node, quitar el registro y volver a ejecutar `install`.
-- Quitar el registro: `claude mcp remove ticket-analyzer -s user` y/o `codex mcp remove ticket-analyzer`.
-- Quitar el paquete: `npm uninstall --global ticket-analyzer-mcp`. Cada proyecto conserva su `.env`; borrarlo a mano si ya no se usa.
-
-Guías detalladas: [flujo de agentes](docs/agent-workflow.md), [Codex](docs/codex-install.md), [Pi](docs/pi-install.md).
-
 ## English
 
 `ticket-analyzer-mcp` is an MCP server that lets an AI agent read, search, analyze and comment on **Trello**, **Jira** and **Azure DevOps** tickets. It works with **Claude Code** and **Codex** (registered automatically by `install`) and with **Pi** (manual install).
@@ -175,35 +143,3 @@ Images and text attachments are opt-in (`include_images` and `include_text_attac
 | `ticket-analyzer-mcp --help` | Shows help |
 
 `setup` no longer accepts `--clients`, `--local` or `--configure-clients`: client registration belongs to `install`.
-
-### How it finds credentials
-
-- The server uses the `.env` at the **project root**, found by walking up from the current directory (the nearest ancestor with `.git`, including worktrees, otherwise `package.json`). It works even when the client is opened in a subfolder.
-- Real environment variables win over the `.env`.
-- `TICKET_ANALYZER_ENV_FILE` can point to another file.
-- `.env` must stay git-ignored: `setup` adds it to `.gitignore`, verifies it, and refuses if the file is tracked.
-
-### Troubleshooting
-
-| Symptom | Cause and fix |
-|---------|---------------|
-| `install`: "a different ticket-analyzer registration exists" | A `ticket-analyzer` is already registered with another command (for example from an earlier version that registered per project). `install` never overwrites it. Remove it with the command it prints (`claude mcp remove ticket-analyzer -s <scope>` or `codex mcp remove ticket-analyzer`), then rerun `install`. |
-| Tools answer "credentials not configured" | The project `.env` is missing or incomplete. Run `ticket-analyzer-mcp setup` at the project root, check with `status`, restart the client. |
-| `command not found` or the server fails to start after switching Node versions | The registration stores the absolute path of the Node that ran `install`. Remove the registration and rerun `install` with the current Node. |
-| The client does not show the server | Restart the client. If it still does not appear, check `claude mcp list` / `codex mcp list` and rerun `install`. |
-| `install`: "No supported client ... found on PATH" | Install Claude Code or Codex, or use the Claude plugin or Pi (below). |
-| `setup` refuses to write | `.env` is tracked or cannot be ignored. Untrack it (`git rm --cached .env`), rotate exposed credentials and retry. |
-
-### Other ways to run it
-
-- **Claude Code plugin.** Alternative to `install` for Claude: `claude plugin marketplace add ocampott/ticket-analyzer-mcp` and `claude plugin install ticket-analyzer@ticket-analyzer-mcp`. **Never combine** it with `install` for Claude, or the server is duplicated. `setup` is still needed in each project.
-- **Pi.** Manual install, see [docs/pi-install.md](docs/pi-install.md).
-- **From a checkout (development).** `npm install`, `npm run build`, `npm link`; then the same commands as above. The registration points to that checkout's `dist/index.js`: rebuild and restart the client after each change.
-
-### Updating and removing
-
-- Update: `npm update --global ticket-analyzer-mcp`, then restart the client. If the install path or Node changed, remove the registration and rerun `install`.
-- Remove the registration: `claude mcp remove ticket-analyzer -s user` and/or `codex mcp remove ticket-analyzer`.
-- Remove the package: `npm uninstall --global ticket-analyzer-mcp`. Each project keeps its `.env`; delete it by hand if no longer needed.
-
-Detailed guides: [agent workflow](docs/agent-workflow.md), [Codex](docs/codex-install.md), [Pi](docs/pi-install.md).
