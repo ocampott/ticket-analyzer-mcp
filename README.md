@@ -65,7 +65,7 @@ Las imágenes y los adjuntos de texto son opcionales (`include_images` e `includ
 | `ticket-analyzer-mcp install` | Registra el servidor una vez por máquina (Claude Code, Codex) |
 | `install --clients a,b` | Limita a estos clientes (`claude`, `codex`); por defecto, todos los que estén en el `PATH` |
 | `install --dry-run` | Imprime los comandos sin ejecutar nada |
-| `ticket-analyzer-mcp update` | Elimina la instalación y reinstala la última versión; no toca las credenciales de los proyectos |
+| `ticket-analyzer-mcp update` | Actualiza a la última versión: desinstala, reinstala desde npm y registra el servidor de nuevo; no toca las credenciales de los proyectos |
 | `ticket-analyzer-mcp setup` | Guarda las credenciales en el `.env` de este proyecto (una vez por proyecto) |
 | `setup --providers a,b` | Elige proveedores de antemano (`trello`, `jira`, `azure`) |
 | `setup --dry-run` | Muestra el plan sin secretos y no escribe nada; requiere `--providers` |
@@ -74,6 +74,14 @@ Las imágenes y los adjuntos de texto son opcionales (`include_images` e `includ
 | `ticket-analyzer-mcp --help` | Muestra la ayuda |
 
 `setup` ya no acepta `--clients`, `--local` ni `--configure-clients`: el registro de clientes es de `install`.
+
+### Novedades
+
+- **3.2.1**: el README suma esta sección, para ver de un vistazo qué cambió en cada versión.
+- **3.2.0**: nuevo comando `ticket-analyzer-mcp update`, para pasar a la última versión sin hacerlo a mano. Antes había que desinstalar el paquete, instalarlo de nuevo y volver a registrar el servidor en cada cliente. Ahora un solo comando muestra lo que va a hacer, pide una confirmación y hace los tres pasos. Las credenciales guardadas en los proyectos no se tocan.
+- **3.1.0**: la instalación se divide en dos comandos. `install` registra el servidor en Claude Code y Codex una sola vez por máquina, y `setup` guarda las credenciales de cada proyecto. Antes el servidor se registraba proyecto por proyecto. Además, el servidor encuentra el `.env` aunque el cliente se abra desde una subcarpeta del proyecto.
+
+Historial completo en [CHANGELOG.md](CHANGELOG.md).
 
 ## English
 
@@ -136,7 +144,7 @@ Images and text attachments are opt-in (`include_images` and `include_text_attac
 | `ticket-analyzer-mcp install` | Registers the server once per machine (Claude Code, Codex) |
 | `install --clients a,b` | Limit to these clients (`claude`, `codex`); default: every one on `PATH` |
 | `install --dry-run` | Prints the commands without running anything |
-| `ticket-analyzer-mcp update` | Removes the installation and reinstalls the latest version; project credentials are left alone |
+| `ticket-analyzer-mcp update` | Updates to the latest version: uninstalls, reinstalls from npm and registers the server again; project credentials are left alone |
 | `ticket-analyzer-mcp setup` | Stores credentials in this project's `.env` (once per project) |
 | `setup --providers a,b` | Select providers up front (`trello`, `jira`, `azure`) |
 | `setup --dry-run` | Shows the secret-free plan and writes nothing; needs `--providers` |
@@ -145,3 +153,11 @@ Images and text attachments are opt-in (`include_images` and `include_text_attac
 | `ticket-analyzer-mcp --help` | Shows help |
 
 `setup` no longer accepts `--clients`, `--local` or `--configure-clients`: client registration belongs to `install`.
+
+### What's new
+
+- **3.2.1**: the README gains this section, so each release shows what changed at a glance.
+- **3.2.0**: new `ticket-analyzer-mcp update` command, to move to the latest version without doing it by hand. Before, you had to uninstall the package, install it again and register the server with each client again. Now one command shows what it will do, asks one confirmation and does all three steps. Credentials stored in your projects are left alone.
+- **3.1.0**: installation is split into two commands. `install` registers the server with Claude Code and Codex once per machine, and `setup` stores the credentials of each project. Before, the server was registered project by project. The server also finds `.env` when the client is opened from a subfolder of the project.
+
+Full history in [CHANGELOG.md](CHANGELOG.md).

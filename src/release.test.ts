@@ -221,7 +221,12 @@ describe("3.2.0 release metadata and guidance", () => {
     const tables = (text: string) => (text.match(/^\|[-| ]+\|$/gm) ?? []).length;
     expect(headings(spanish)).toBe(headings(english));
     expect(tables(spanish)).toBe(tables(english));
-    expect(headings(english)).toBe(5);
+    expect(headings(english)).toBe(6);
+
+    // Every release tells users what changed: the news section of each half names the current version.
+    const version = String(packageJson("package.json").version);
+    const news = (half: string) => half.slice(half.search(/^### (Novedades|What's new)$/m));
+    for (const half of [spanish, english]) expect(news(half)).toContain(`**${version}**`);
 
     for (const half of [spanish, english]) {
       for (const command of [
