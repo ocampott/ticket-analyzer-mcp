@@ -10,7 +10,14 @@ export const missingInfoDetector: Analyzer = {
     const deductions: string[] = [];
     let score = 100;
 
+    // A filled structured field counts even when the text never names it; the phrase check
+    // stays for providers and tickets without one.
+    const { acceptanceCriteria, metadata } = ctx.ticket;
+    const hasStructuredCriteria = Boolean(acceptanceCriteria?.trim())
+      || (metadata.children ?? []).some((child) => child.acceptanceCriteria?.trim());
+
     for (const check of QUALITY_CHECKS) {
+      if (check.field === "acceptance_criteria" && hasStructuredCriteria) continue;
       const present = countHits(ctx.signals, check.present);
       if (present.length > 0) continue;
       score -= check.weight;

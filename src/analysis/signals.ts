@@ -22,10 +22,12 @@ export function deriveSignals(ticket: NormalizedTicket): TicketSignals {
   return { fullText, tokens };
 }
 
+// A single word matches a whole token (or its plural) so "test" does not hit "latest" nor
+// "add" "address". Anything with a space or punctuation ("ci/cd") is a phrase.
 export function countHits(signals: TicketSignals, terms: string[]): string[] {
   return terms.filter((term) => {
     const t = term.toLowerCase();
-    if (t.includes(" ")) return signals.fullText.includes(t);
-    return signals.tokens.has(t) || signals.fullText.includes(t);
+    if (/[^a-z0-9áéíóúñ]/.test(t)) return signals.fullText.includes(t);
+    return signals.tokens.has(t) || signals.tokens.has(t + "s") || signals.tokens.has(t + "es");
   });
 }

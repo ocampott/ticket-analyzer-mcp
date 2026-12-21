@@ -64,5 +64,39 @@ test("normalizeAzure preserves child repro steps as analysis evidence", () => {
   });
   const analysis = analyzeTicket(ticket);
   expect(analysis.ticketType.type).toBe("bug");
-  expect(analysis.ticketType.evidence).toContain("crash");
+  expect(analysis.ticketType.evidence).toContain("crashea");
+});
+
+describe("Azure acceptance criteria", () => {
+  const azureItem = (rootCriteria: string, childCriteria = ""): AzureWorkItemResult => ({
+    id: 10, title: "Story", workItemType: "User Story", state: "Active", reason: null,
+    priority: null, assignee: null, createdBy: null, storyPoints: null, remainingWork: null,
+    tags: [], iterationPath: null, areaPath: null, description: "Importar asignaciones.",
+    acceptanceCriteria: rootCriteria, reproSteps: "", comments: [], attachments: [],
+    url: "https://example.test/10",
+    children: [{
+      id: 11, title: "Task", workItemType: "Task", state: "New", reason: null,
+      priority: null, assignee: null, createdBy: null, storyPoints: null, remainingWork: null,
+      tags: [], iterationPath: null, areaPath: null, description: "", acceptanceCriteria: childCriteria,
+      reproSteps: "", comments: [], attachments: [], children: [], url: "https://example.test/11",
+    }],
+    parent: null, related: [], truncated: false, nodeCount: 2,
+  });
+  const flagged = (item: AzureWorkItemResult) =>
+    analyzeTicket(normalizeAzure(item)).missingInformation.some((m) => m.field === "acceptance_criteria");
+
+  test("a filled field is not reported missing even when the text never names it", () => {
+    expect(flagged(azureItem("El proyecto queda creado con las asignaciones."))).toBe(false);
+    expect(flagged(azureItem("", "La task valida el archivo."))).toBe(false);
+  });
+
+  test("an empty field everywhere is still reported", () => {
+    expect(flagged(azureItem(""))).toBe(true);
+  });
+
+  test("labels each non-empty part of the description", () => {
+    const ticket = normalizeAzure(azureItem("Criterio uno."));
+    expect(ticket.description).toBe("Importar asignaciones.\n\nCriterios de aceptación:\nCriterio uno.");
+    expect(ticket.description).not.toContain("Pasos de reproducción");
+  });
 });
