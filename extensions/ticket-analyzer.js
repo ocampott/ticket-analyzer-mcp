@@ -20,13 +20,16 @@ export const READ_ONLY_TOOLS = new Set([
 const SERVER_PATH = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const EMPTY_PARAMETERS = { type: "object", properties: {} };
 
-// The child loads its own credentials from the env file, so the only thing this process
-// hands it is where that file lives. No provider value crosses the boundary.
+// The child loads its own credentials from the env file. The only thing this process hands it
+// is an explicit binding Pi already supplied; without one the child is started with cwd = the
+// project directory and walks up to the project root itself, exactly like every other client.
+// No provider value crosses the boundary.
 export function getTicketEnvironment({ source = process.env, cwd } = {}) {
   const supplied = typeof source[ENV_FILE_VARIABLE] === "string" ? source[ENV_FILE_VARIABLE].trim() : "";
-  if (supplied && path.isAbsolute(supplied)) return { [ENV_FILE_VARIABLE]: supplied };
+  if (!supplied) return {};
+  if (path.isAbsolute(supplied)) return { [ENV_FILE_VARIABLE]: supplied };
   if (typeof cwd !== "string" || !cwd) return {};
-  return { [ENV_FILE_VARIABLE]: path.resolve(cwd, supplied || ".env") };
+  return { [ENV_FILE_VARIABLE]: path.resolve(cwd, supplied) };
 }
 
 export function isReadOnlyTool(name) {

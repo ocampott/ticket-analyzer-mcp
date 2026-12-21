@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -55,10 +55,18 @@ describe("published package completeness", () => {
 });
 
 describe("documented commands are runnable", () => {
-  test("never advertises a dry-run without the selections it requires", () => {
+  test("never advertises a setup dry-run without the selection it requires", () => {
     for (const doc of ACTIVE_USER_DOCS) {
       for (const [invocation] of read(doc).matchAll(/ticket-analyzer-mcp setup[^\n`]*--dry-run[^\n`]*/g)) {
-        expect([doc, invocation.includes("--providers") && invocation.includes("--clients")]).toEqual([doc, true]);
+        expect([doc, invocation.includes("--providers")]).toEqual([doc, true]);
+      }
+    }
+  });
+
+  test("never documents the client flags setup no longer accepts", () => {
+    for (const doc of ACTIVE_USER_DOCS) {
+      for (const [invocation] of read(doc).matchAll(/\bsetup\b[^\n`]*--(?:clients|local|configure-clients)[^\n`]*/g)) {
+        expect([doc, invocation]).toEqual([doc, "no such setup invocation"]);
       }
     }
   });
@@ -111,28 +119,34 @@ describe("3.0.0 release metadata and guidance", () => {
     }
   });
 
-  test("exposes an explicit local Claude setup without changing published defaults", () => {
+  test("documents the machine-wide install and the credentials-only setup without changing published defaults", () => {
     const cli = read("bin/cli.js");
+    const install = read("bin/install.js");
 
     expect(cli).not.toContain("npx");
     expect(cli).toContain("TICKET_ANALYZER_ENV_FILE");
     expect(cli).not.toMatch(/packageRoot|PACKAGE_ROOT|resolvePackageRoot|isPublishedPackageRoot|fileURLToPath/);
     expect(cli).not.toContain("pm-mcp.js");
-    expect(cli).toContain("--local");
+    expect(install).toContain('"--scope", "user"');
+    expect(install).not.toMatch(/--env\b|TICKET_ANALYZER_ENV_FILE/);
     for (const doc of ["README.md", "skills/setup/SKILL.md", "docs/agent-workflow.md"]) {
       const guidance = read(doc);
-      expect(guidance).toContain('node "$PM_MCP/bin/pm-mcp.js" setup --local');
-      expect(guidance).toContain("--clients claude");
+      expect(guidance).toContain('node "$PM_MCP/bin/pm-mcp.js" install');
+      expect(guidance).toContain('node "$PM_MCP/bin/pm-mcp.js" setup --providers');
       expect(guidance).toContain("--plugin-dir");
-      expect(guidance).toContain("/mcp");
-      expect(guidance).not.toMatch(/never use a checkout|do not use checkouts/i);
+      expect(guidance).toMatch(/once per machine/i);
+      expect(guidance).toMatch(/once per project/i);
+      expect(guidance).toMatch(/not published on npm yet|not on npm yet/i);
     }
   });
 
-  test("pins the published package names where the setup manager now owns them", () => {
+  test("pins the Pi package and ships no per-project client machinery", () => {
     expect(read("skills/setup/references/distribution.md")).toContain("pi install -l npm:ticket-analyzer-mcp@3.0.0");
-    expect(read("bin/setup-adapters.js")).toContain('export const PI_PACKAGE_NAME = "ticket-analyzer-mcp"');
-    expect(read("bin/setup-files.js")).toContain('export const CODEX_COMMAND = "ticket-analyzer-mcp"');
+    for (const removed of ["bin/setup-adapters.js"]) expect(existsSync(`${repoRoot}/${removed}`)).toBe(false);
+    expect(read("bin/setup-files.js")).not.toMatch(/SIDECAR|setup-state|CODEX_/);
+    expect(read("bin/setup-manager.js")).not.toMatch(/sidecar|setup-state|\.codex|\.mcp\.json/i);
+    expect(packageJson("package.json").files).not.toContain("bin/setup-adapters.js");
+    expect(packageJson("package.json").files).toContain("bin/install.js");
   });
 
   test("uses the globally installed binary in the MCP template without credentials", () => {
@@ -154,6 +168,9 @@ describe("3.0.0 release metadata and guidance", () => {
 
     expect(extension).toContain('export const ENV_FILE_VARIABLE = "TICKET_ANALYZER_ENV_FILE"');
     expect(extension).not.toMatch(/TRELLO_|JIRA_|AZURE_DEVOPS_/);
+    // The server walks up to the project root from its cwd; the extension must not pin cwd/.env.
+    expect(extension).toContain("cwd: ctx.cwd,");
+    expect(extension).not.toMatch(/supplied \|\| "\.env"|"\.env"\)/);
   });
 
   test("keeps the centralized npm policy and client guidance aligned", () => {
@@ -175,37 +192,42 @@ describe("3.0.0 release metadata and guidance", () => {
       expect(doc).toContain("npm update --global ticket-analyzer-mcp");
       expect(doc).not.toContain("npx");
     }
-    expect(codexDocs).toContain("-- ticket-analyzer-mcp");
-    expect(codexAdapter).toContain("-- ticket-analyzer-mcp");
+    expect(codexDocs).toContain("codex mcp add ticket-analyzer -- <node>");
+    expect(codexAdapter).toContain("codex mcp add ticket-analyzer -- <node>");
     expect(piDocs).toContain("pi update npm:ticket-analyzer-mcp");
     expect(readme).not.toMatch(/ticket-analyzer-mcp\s+update\b/);
   });
 
-  test("publishes the bilingual unified setup guidance", () => {
+  test("publishes the bilingual install and setup guidance", () => {
     const readme = read("README.md");
 
+    expect(readme).toContain("### Cómo funciona `install`");
     expect(readme).toContain("### Cómo funciona `setup`");
+    expect(readme).toContain("### How `install` works");
     expect(readme).toContain("### How `setup` works");
-    expect(readme).toContain("ticket-analyzer-mcp setup --dry-run");
+    expect(readme).toContain("ticket-analyzer-mcp setup --dry-run --providers trello,jira");
     expect(readme).toMatch(/una sola confirmación para todo el plan/i);
     expect(readme).toMatch(/one confirmation covering the whole plan/i);
-    expect(readme).toMatch(/limited environment and no provider credentials/i);
-    expect(readme).toMatch(/alias de compatibilidad/i);
-    expect(readme).toMatch(/compatibility alias/i);
+    expect(readme).toMatch(/entorno limitado, sin credenciales y sin `--env`/i);
+    expect(readme).toMatch(/limited environment, no credentials and no `--env`/i);
+    expect(readme).toMatch(/`install` y el plugin son alternativas/i);
+    expect(readme).toMatch(/`install` and the plugin are alternatives/i);
+    expect(readme).toMatch(/no está publicada en npm/i);
+    expect(readme).toMatch(/not published on npm yet/i);
   });
 
-  test("states the safety boundaries the manager actually keeps", () => {
+  test("states the safety boundaries install and setup actually keep", () => {
     const readme = read("README.md");
 
     expect(readme).toMatch(/--dry-run` muestra el mismo plan y no escribe nada/i);
     expect(readme).toMatch(/--dry-run` prints the same plan and writes nothing/i);
     expect(readme).toMatch(/no revierte nada automáticamente/i);
     expect(readme).toMatch(/rolls nothing back automatically/i);
-    expect(readme).toMatch(/propio, coincidente, ajeno, ausente o desconocido/i);
-    expect(readme).toMatch(/owned, matching, foreign, absent, or unknown/i);
+    expect(readme).toMatch(/nunca reemplaza ni elimina un registro/i);
+    expect(readme).toMatch(/never replaces or removes a registration/i);
   });
 
-  test("puts the setup flow before labeled manual recovery guidance", () => {
+  test("puts the install and setup flow before labeled manual recovery guidance", () => {
     const readme = read("README.md");
     const spanishFlow = readme.indexOf("### Cómo funciona `setup`");
     const spanishManual = readme.indexOf("### Configuración manual");
@@ -216,9 +238,9 @@ describe("3.0.0 release metadata and guidance", () => {
     expect(spanishManual).toBeGreaterThan(spanishFlow);
     expect(englishFlow).toBeGreaterThanOrEqual(0);
     expect(englishManual).toBeGreaterThan(englishFlow);
-    expect(readme).toMatch(/Configuración manual[\s\S]*cliente no está disponible[\s\S]*Codex/);
-    expect(readme).toMatch(/Manual recovery[\s\S]*client is unavailable[\s\S]*Codex/);
-    expect(readme).toMatch(/never replaces an existing registration without an explicit decision/i);
+    expect(readme).toMatch(/Configuración manual[\s\S]*no está en el `PATH`[\s\S]*Codex/);
+    expect(readme).toMatch(/Manual recovery[\s\S]*not on `PATH`[\s\S]*Codex/);
+    expect(readme).toMatch(/`install` never replaces an existing registration/i);
   });
 
   test("keeps the release changelog current and historically ordered", () => {
@@ -236,6 +258,7 @@ describe("3.0.0 release metadata and guidance", () => {
     expect(current).toMatch(/\*\*Breaking\.\*\*/);
     expect(current).toMatch(/TICKET_ANALYZER_ENV_FILE/);
     expect(current).toMatch(/--configure-clients/);
+    expect(current).toMatch(/ticket-analyzer-mcp install/);
     expect(current).toMatch(/ERR_MODULE_NOT_FOUND/);
     expect(current).toMatch(/dry-run/i);
   });

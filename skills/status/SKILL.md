@@ -20,12 +20,12 @@ Never read `.env` or print credentials, account details, private identifiers or 
 ## Decision Gates
 
 - For a local configuration check only, use the user's selected CLI with `status`. Do not contact providers.
-- For a requested live check, use the discovered `get_status` tool from the selected project server or plugin. Do not assume the plugin is installed.
+- For a requested live check, use the discovered `get_status` tool from the selected server or plugin. Do not assume the plugin is installed.
 
 ## Execution Steps
 
-1. If the tool is missing, ask the user to check `/mcp` and approve the expected project server in Claude Code.
-2. If no provider is configured, point to the setup wizard. Use `/ticket-analyzer:setup` only when its plugin is installed.
+1. If the tool is missing, ask the user to check `/mcp`. The server is provided either by the plugin or by `ticket-analyzer-mcp install` (once per machine).
+2. If no provider is configured, point to `ticket-analyzer-mcp setup` (once per project). Use `/ticket-analyzer:setup` only when its plugin is installed.
 
 ## Output Contract
 

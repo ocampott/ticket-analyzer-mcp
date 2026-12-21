@@ -26,9 +26,8 @@ describe("ticket-analyzer Pi extension helpers", () => {
     expect(env).toEqual({ TICKET_ANALYZER_ENV_FILE: "/workspace/project/.env" });
   });
 
-  test("falls back to the absolute project .env only when Pi supplied no binding", () => {
-    expect(getTicketEnvironment({ source: {}, cwd: "/workspace/project" }))
-      .toEqual({ TICKET_ANALYZER_ENV_FILE: path.join("/workspace/project", ".env") });
+  test("sets no binding when Pi supplied none, so the server walks up from a subfolder cwd", () => {
+    expect(getTicketEnvironment({ source: {}, cwd: "/workspace/project/packages/app" })).toEqual({});
     expect(getTicketEnvironment({ source: { TICKET_ANALYZER_ENV_FILE: "/elsewhere/team.env" }, cwd: "/workspace/project" }))
       .toEqual({ TICKET_ANALYZER_ENV_FILE: "/elsewhere/team.env" });
   });

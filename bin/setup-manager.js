@@ -5,28 +5,20 @@ import dotenv from "dotenv";
 import path from "node:path";
 import { lstat as nativeLstat, readFile as nativeReadFile, realpath as nativeRealpath } from "node:fs/promises";
 import {
-  CODEX_RELATIVE_CONFIG_PATH,
   ENV_PRECEDENCE_WARNING,
-  LOCAL_SERVER_ENTRY,
   PROVIDER_ENV_VARS,
   atomicTextWrite,
-  buildOwnershipState,
   editProviderEnv,
-  inspectSidecarIgnoreRuleFile,
-  planSidecarIgnoreRule,
   prepareAtomicWrite,
-  readOwnershipState,
   resolveManagedEnvPath,
   validateProjectPath,
-  writeOwnershipState,
-  writeSidecarIgnoreRule,
 } from "./setup-files.js";
-import { ClaudeAdapter, CodexAdapter, PiAdapter, PiSettingsInspector, PI_SETTINGS_RELATIVE_PATH, inspectClaudeProjectConfig } from "./setup-adapters.js";
 
 const notFound = (error) => error?.code === "ENOENT";
 const nativeFilesystem = { lstat: nativeLstat, realpath: nativeRealpath, readFile: nativeReadFile };
 const privatePlanInputs = new WeakMap();
-const SECRET_VALUE_PATTERN = /((?:token|secret|password|api[_-]?key|pat)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi;
+// An already redacted value is matched whole so that redacting twice is a no-op.
+const SECRET_VALUE_PATTERN = /((?:token|secret|password|api[_-]?key|pat)\s*[=:]\s*)(?:\[redacted\]|"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi;
 
 function redactText(value, secretValues = []) {
   let safe = String(value ?? "");
@@ -116,34 +108,21 @@ function publicFiles(files = {}, secretValues = []) {
   return Object.fromEntries(Object.entries(files).map(([name, file = {}]) => {
     const safe = redactValue(file, secretValues);
     const result = { path: safe.path, action: safe.action, diff: safe.diff, change: safe.change };
-    if (name !== "env") {
-      if (safe.before !== undefined) result.before = safe.before;
-      if (safe.after !== undefined) result.after = safe.after;
-    }
     return [name, Object.fromEntries(Object.entries(result).filter(([, value]) => value !== undefined))];
   }));
 }
 
-function safeSnapshotEntries(snapshots = {}) {
-  return Object.fromEntries(Object.entries(snapshots).filter(([key]) => !/(?:trust|codex[_-]?home|home[\\/]|homeConfig|^home$)/i.test(key)));
-}
-
 function publicSnapshots(snapshots = {}) {
-  const safe = safeSnapshotEntries(snapshots);
-  return Object.fromEntries(Object.keys(safe).sort().map((key) => [key, digest(safe[key])]));
+  return Object.fromEntries(Object.keys(snapshots).sort().map((key) => [key, digest(snapshots[key])]));
 }
 
-function identityInput(input, files, snapshots, providerOperations, clientOperations, blockedOperations) {
+function identityInput(input, files, snapshots, providerOperations) {
   return {
     root: input.canonicalRoot ?? input.root,
     selections: input.selections ?? {},
     providerOperations,
-    clientOperations,
-    blockedOperations,
     files,
-    decisions: input.decisions ?? {},
     snapshots,
-    executables: input.executables ?? {},
   };
 }
 
@@ -153,48 +132,30 @@ export function computePlanId(plan, secretInputs = [], snapshots) {
     root: plan.root,
     selections: plan.selections,
     providerOperations: plan.providerOperations,
-    clientOperations: plan.clientOperations,
-    blockedOperations: plan.blockedOperations,
     files: plan.files,
-    decisions: plan.decisions,
     snapshots: snapshots ?? plan.snapshots,
-    executables: plan.executables,
   };
-  const identity = snapshots === undefined ? input : { ...input, snapshots: safeSnapshotEntries(snapshots) };
+  const identity = snapshots === undefined ? input : { ...input, snapshots };
   const secretDigest = secretInputs.length > 0 ? digest(secretInputs) : stored?.secretDigest ?? digest([]);
   return digest({ identity, secretDigest });
-}
-
-// The Codex adapter needs full TOML snapshots for the atomic edit. They can
-// contain unrelated credentials, so keep them only inside the execution closure.
-function publicOperation(operation, secretValues) {
-  if (operation.client !== "codex") return redactValue(operation, secretValues);
-  const { before, after, diff, ...summary } = operation;
-  return redactValue(summary, secretValues);
 }
 
 export function buildPlan(input = {}) {
   const secretValues = [...new Set(input.secretInputs ?? [])].filter((value) => typeof value === "string" && value.length > 0);
   const providerOperations = (input.providerOperations ?? []).map((operation) => redactedProviderOperation(operation, secretValues));
-  const clientOperations = (input.clientOperations ?? []).map((operation) => publicOperation(operation, secretValues));
-  const blockedOperations = (input.blockedOperations ?? []).map((operation) => redactValue(operation, secretValues));
-  const snapshots = safeSnapshotEntries(input.snapshots ?? {});
+  const snapshots = input.snapshots ?? {};
   const files = publicFiles(input.files ?? {}, secretValues);
-  const operations = (input.operations ?? []).map((operation) => publicOperation(operation, secretValues));
-  const identity = identityInput(input, input.files ?? {}, snapshots, providerOperations, clientOperations, blockedOperations);
+  const operations = (input.operations ?? []).map((operation) => redactValue(operation, secretValues));
+  const identity = identityInput(input, input.files ?? {}, snapshots, providerOperations);
   const plan = {
     version: 1,
     root: input.canonicalRoot ?? input.root,
     envPath: input.envPath ?? (input.root ? resolveManagedEnvPath(input.root) : undefined),
-    selections: input.selections ?? { providers: [], clients: [] },
+    selections: input.selections ?? { providers: [] },
     providerOperations,
     files,
-    clientOperations,
-    blockedOperations,
     operations,
-    decisions: redactValue(input.decisions ?? {}, secretValues),
     snapshots: publicSnapshots(snapshots),
-    executables: redactValue(input.executables ?? {}, secretValues),
     planId: "",
   };
   const secretDigest = digest(secretValues);
@@ -210,11 +171,9 @@ function display(value) {
 }
 
 export function renderPlan(plan) {
-  const lines = ["Unified project setup plan", `Project root: ${plan.root}`, `Plan ID: ${plan.planId}`];
+  const lines = ["Project credential setup plan", `Project root: ${plan.root}`, `Plan ID: ${plan.planId}`];
   const providers = plan.selections?.providers ?? [];
-  const clients = plan.selections?.clients ?? [];
   lines.push(`Selected providers: ${providers.length ? providers.join(", ") : "none"}`);
-  lines.push(`Selected clients: ${clients.length ? clients.join(", ") : "none"}`);
   for (const operation of plan.providerOperations ?? []) {
     lines.push(`Provider ${operation.provider}: ${operation.action}`);
     if (operation.redactedDiff) lines.push(operation.redactedDiff);
@@ -226,15 +185,7 @@ export function renderPlan(plan) {
     if (file.diff) lines.push(file.diff);
     if (file.change) lines.push(display(file.change));
   }
-  for (const operation of plan.clientOperations ?? []) {
-    lines.push(`Client ${operation.client ?? "unknown"}: ${operation.kind ?? operation.action ?? "operation"}`);
-    if (operation.executable) lines.push(`  executable: ${operation.executable}`);
-    if (operation.argv) lines.push(`  argv: ${JSON.stringify(operation.argv)}`);
-    if (operation.before !== undefined) lines.push(`  before: ${display(operation.before)}`);
-    if (operation.after !== undefined) lines.push(`  after: ${display(operation.after)}`);
-  }
-  for (const blocked of plan.blockedOperations ?? []) lines.push(`Blocked ${blocked.client ?? blocked.id ?? "operation"}: ${blocked.reason}`);
-  if (plan.operations?.length) lines.push(`Operations: ${plan.operations.map((operation) => operation.id ?? operation.client ?? "operation").join(" -> ")}`);
+  if (plan.operations?.length) lines.push(`Operations: ${plan.operations.map((operation) => operation.id ?? "operation").join(" -> ")}`);
   lines.push("No provider credential values are displayed or persisted.");
   return lines.join("\n");
 }
@@ -254,7 +205,7 @@ function failureMessage(error, secretValues = []) {
 }
 
 function operationId(operation) {
-  return operation.id ?? operation.client ?? "operation";
+  return operation.id ?? "operation";
 }
 
 function operationFingerprint(operation) {
@@ -368,117 +319,6 @@ function renderRemainingState(result) {
   return lines.join("\n");
 }
 
-function clientAdapter(client, adapters, dependencies) {
-  if (adapters?.[client]) return adapters[client];
-  if (client === "codex") {
-    return new CodexAdapter({
-      readConfig: dependencies.readCodexConfig ?? ((context) => readCodexProjectConfig({ ...context, filesystem: dependencies.filesystem })),
-      writeConfig: dependencies.writeCodexConfig,
-    });
-  }
-  if (client === "pi") {
-    return new PiAdapter({
-      inspector: new PiSettingsInspector({ readSettings: dependencies.readPiSettings ?? ((context) => readPiProjectSettings({ ...context, filesystem: dependencies.filesystem })) }),
-      packageVersion: dependencies.packageVersion,
-      actionContract: dependencies.piActionContract,
-    });
-  }
-  if (client !== "claude") return null;
-  return new ClaudeAdapter({
-    resolveExecutable: dependencies.resolveExecutable,
-    runCommand: dependencies.runCommand,
-    local: dependencies.local,
-    inspectProjectConfig: dependencies.inspectProjectConfig ?? ((context) => inspectClaudeProjectConfig({ ...context, filesystem: dependencies.filesystem })),
-  });
-}
-
-async function readPiProjectSettings({ root, filesystem = nativeFilesystem }) {
-  const target = path.join(root, PI_SETTINGS_RELATIVE_PATH);
-  await validateProjectPath(root, target, filesystem);
-  try {
-    return { content: String(await (filesystem.readFile ?? nativeReadFile)(target, "utf8")), tracked: false };
-  } catch (error) {
-    if (notFound(error)) return null;
-    throw error;
-  }
-}
-
-async function readCodexProjectConfig({ root, filesystem = nativeFilesystem }) {
-  const target = path.join(root, CODEX_RELATIVE_CONFIG_PATH);
-  await validateProjectPath(root, target, filesystem);
-  try {
-    return String(await (filesystem.readFile ?? nativeReadFile)(target, "utf8"));
-  } catch (error) {
-    if (notFound(error)) return "";
-    throw error;
-  }
-}
-
-export const CLIENT_EXECUTION_ORDER = Object.freeze(["claude", "codex", "pi"]);
-
-export function orderSetupOperations({ provider = null, ignore = null, clients = [] } = {}) {
-  const rank = (operation) => {
-    const position = CLIENT_EXECUTION_ORDER.indexOf(operation?.id ?? operation?.client);
-    return position === -1 ? CLIENT_EXECUTION_ORDER.length : position;
-  };
-  const ordered = [...clients].sort((left, right) => rank(left) - rank(right));
-  return [provider, ignore, ...ordered].filter(Boolean);
-}
-
-async function discoverClientOperations({
-  clients = [],
-  root,
-  state,
-  environment = {},
-  decisions = {},
-  intents = {},
-  acknowledgements = {},
-  adapters = {},
-  dependencies = {},
-} = {}) {
-  const clientOperations = [];
-  const blockedOperations = [];
-  const operations = [];
-  const discoveries = {};
-
-  for (const client of clients) {
-    const adapter = clientAdapter(client, adapters, dependencies);
-    if (!adapter) {
-      blockedOperations.push({ client, reason: "Client-specific discovery is not enabled in this work unit; rerun setup after the client adapter is available." });
-      continue;
-    }
-    let discovery;
-    try {
-      discovery = await adapter.discover({ root, state, environment, acknowledgement: acknowledgements[client] });
-    } catch {
-      blockedOperations.push({ client, reason: "Client discovery failed safely; recover the project registration manually." });
-      continue;
-    }
-    discoveries[client] = discovery;
-    const operation = adapter.buildOperation({ discovery, decision: decisions[client], intent: intents[client] ?? "add", acknowledgement: acknowledgements[client] });
-    if (operation?.blocked) {
-      blockedOperations.push({ client, reason: operation.reason ?? discovery?.reason ?? "Client operation is unavailable." });
-      continue;
-    }
-    clientOperations.push(operation);
-    if (operation.kind === "unchanged") continue;
-    operations.push({
-      ...operation,
-      id: client,
-      execute: async () => adapter.execute(operation, {
-        state,
-        environment,
-        runCommand: dependencies.runCommand,
-        ensureIgnoreRule: dependencies.ensureIgnoreRule,
-        writeOwnership: async (facts) => dependencies.writeOwnership?.(client, facts),
-        discover: async ({ root: operationRoot }) => adapter.discover({ root: operationRoot, state, environment }),
-      }),
-    });
-  }
-
-  return { clientOperations, blockedOperations, operations, discoveries };
-}
-
 const git = promisify(execFile);
 
 async function protectFiles(root, before, filesystem, files) {
@@ -521,7 +361,7 @@ export async function setupCommand(options = {}) {
   if (options.plan) {
     writeOutput(stdout, renderPlan(options.plan));
     if (options.dryRun) {
-      writeOutput(stdout, "Dry-run: no prompts, writes, or client processes are executed.");
+      writeOutput(stdout, "Dry-run: no prompts or writes are executed.");
       return 0;
     }
     const result = await executePlan(options.plan, {
@@ -545,32 +385,18 @@ export async function setupCommand(options = {}) {
     return 1;
   }
   const root = project.canonicalRoot;
-  const suppliedSelections = options.selections ?? (options.dryRun ? null : undefined);
-  if (options.dryRun && !(suppliedSelections?.providers && suppliedSelections?.clients)) {
-    writeOutput(stdout, "Dry-run requires explicit provider and client selections; no prompts or mutations were performed.");
+  if (options.dryRun && !options.selections?.providers) {
+    writeOutput(stdout, "Dry-run requires an explicit provider selection; no prompts or mutations were performed.");
     return 1;
   }
   const selectedProviders = options.selections?.providers ?? (await prompt.providers?.() ?? []);
-  const selectedClients = options.selections?.clients ?? (await prompt.client?.() ?? []);
   const providers = [...new Set(selectedProviders)].filter(Boolean);
-  const clients = [...new Set(selectedClients)].filter(Boolean);
   const envPath = resolveManagedEnvPath(root);
   const env = options.environment ?? options.env ?? process.env;
   const override = env.TICKET_ANALYZER_ENV_FILE?.trim();
   if (override && path.resolve(cwd, override) !== envPath) {
     writeOutput(stdout, "Unset TICKET_ANALYZER_ENV_FILE or point it at this project's .env before running setup.");
     return 1;
-  }
-  if (options.local) {
-    if (clients.some((client) => client !== "claude")) {
-      writeOutput(stdout, "Local setup supports Claude Code only. Select --clients claude.");
-      return 1;
-    }
-    const built = await nativeLstat(LOCAL_SERVER_ENTRY).catch(() => null);
-    if (!built?.isFile()) {
-      writeOutput(stdout, "Build the local checkout with npm run build before running setup --local.");
-      return 1;
-    }
   }
   if (providers.length && !options.dryRun && prompt.password) {
     writeOutput(stdout, "Enter credentials only in these masked prompts. Press Enter to keep an existing project value.");
@@ -597,45 +423,6 @@ export async function setupCommand(options = {}) {
     await atomicTextWrite({ root, target: preparation.target, before: preparation.expected, after: preparation.content, filesystem, tempPath: preparation.tempPath, mode: 0o600 });
     return ignoreAfter;
   });
-  const ensureIgnoreRule = options.ensureIgnoreRule ?? (async () => writeSidecarIgnoreRule({ root, before: await readIgnore(), filesystem }));
-  const writeOwnership = options.writeOwnership ?? (async (client, facts) => {
-    const before = await readOwnershipState({ root, filesystem });
-    const clientFacts = { ...before.state?.clients };
-    if (facts === null) delete clientFacts[client];
-    else clientFacts[client] = facts;
-    await writeOwnershipState({ root, state: buildOwnershipState(root, clientFacts), filesystem, before: before.content ?? null });
-  });
-  const discoverClients = async () => discoverClientOperations({
-    clients,
-    root,
-    state: options.state ?? (clients.length ? (await readOwnershipState({ root, filesystem })).state : undefined),
-    environment: env,
-    decisions: options.decisions,
-    intents: options.clientIntents,
-    acknowledgements: options.acknowledgements,
-    adapters: options.adapters,
-    dependencies: {
-      local: options.local,
-      resolveExecutable: options.resolveExecutable,
-      runCommand: options.runCommand,
-      inspectProjectConfig: options.inspectProjectConfig ?? (async () => {
-        const inspected = await inspectClaudeProjectConfig({ root, filesystem });
-        if (!inspected.safe || options.dryRun || !["file", "directory"].includes(await kind(filesystem, path.join(root, ".git")))) return inspected;
-        const { stdout: tracked } = await git("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "--", ".mcp.json", ".ticket-analyzer/setup-state.json"], {
-          cwd: root, timeout: 5000, env: { PATH: process.env.PATH, HOME: process.env.HOME },
-        });
-        return { ...inspected, tracked: Boolean(tracked) };
-      }),
-      readCodexConfig: options.readCodexConfig,
-      writeCodexConfig: options.writeCodexConfig,
-      readPiSettings: options.readPiSettings,
-      packageVersion: options.packageVersion,
-      piActionContract: options.piActionContract,
-      filesystem,
-      ensureIgnoreRule,
-      writeOwnership,
-    },
-  });
   const makePlan = async () => {
     const envBefore = await readOptional(envPath);
     const providerOperations = [];
@@ -660,62 +447,29 @@ export async function setupCommand(options = {}) {
       for (const op of invalid) writeOutput(stdout, op.redactedDiff);
       return null;
     }
-    let ignore;
     const ignoreBefore = await readIgnore();
-    if (clients.length) {
-      try { ignore = await inspectSidecarIgnoreRuleFile({ root, filesystem }); } catch (error) { ignore = { safe: false, reason: error.message }; }
-    }
-    let clientPlan;
-    try { clientPlan = await discoverClients(); }
-    catch {
-      writeOutput(stdout, "Cannot verify project ownership. Review .ticket-analyzer/setup-state.json and the project registration before retrying.");
-      return null;
-    }
-    const writesClaude = clientPlan.operations.some((operation) => operation.client === "claude" && operation.kind === "add");
-    const needsOwnership = clientPlan.operations.some((operation) => operation.kind !== "remove");
-    if (needsOwnership && !ignore?.safe) {
-      writeOutput(stdout, "Cannot safely add the setup state ignore rule. Review .gitignore for overlapping .ticket-analyzer rules and retry.");
-      return null;
-    }
-    let expectedIgnore = ignoreBefore;
-    const keepEnv = !envPreparation && envBefore !== null && (providers.length > 0 || writesClaude);
-    const stages = orderSetupOperations({
-      provider: (envPreparation || keepEnv) ? { id: "providers", execute: async (_, advance) => {
-        if (keepEnv) {
-          expectedIgnore = await protectFiles(root, ignoreBefore, filesystem, [".env"]);
-          advance({ ignore: expectedIgnore });
-          return;
-        }
-        const after = await writeEnvFile(envPreparation, ignoreBefore);
-        if (!options.writeEnvFile) {
-          expectedIgnore = after;
-          advance({ env: envPreparation.content, ignore: expectedIgnore });
-        }
-      } } : null,
-      ignore: needsOwnership ? { id: "ignore-rule", execute: async (_, advance) => {
-        if (options.ensureIgnoreRule) return ensureIgnoreRule();
-        if (writesClaude) expectedIgnore = await protectFiles(root, expectedIgnore, filesystem, [".mcp.json"]);
-        await writeSidecarIgnoreRule({ root, before: expectedIgnore, filesystem });
-        advance({ ignore: planSidecarIgnoreRule(expectedIgnore).after });
-      } } : null,
-      clients: clientPlan.operations,
-    });
+    const keepEnv = !envPreparation && envBefore !== null && providers.length > 0;
+    const stages = (envPreparation || keepEnv) ? [{ id: "providers", execute: async (_, advance) => {
+      if (keepEnv) {
+        advance({ ignore: await protectFiles(root, ignoreBefore, filesystem, [".env"]) });
+        return;
+      }
+      const after = await writeEnvFile(envPreparation, ignoreBefore);
+      if (!options.writeEnvFile) advance({ env: envPreparation.content, ignore: after });
+    } }] : [];
     return buildPlan({
       root,
       envPath,
-      selections: { providers, clients },
+      selections: { providers },
       providerOperations,
-      clientOperations: clientPlan.clientOperations,
       files: {
         env: { path: envPath, diff: providerOperations.map((operation) => operation.redactedDiff).filter(Boolean).join("\\n") },
-        ...((clients.length || envPreparation || keepEnv) ? { ignore: {
-          path: path.join(root, ".gitignore"), diff: ignore?.action === "append" ? `+${ignore.rule}` : "", action: ignore?.action,
-          change: [envPreparation && "Protect .env and its temporary file.", keepEnv && "Verify .env is ignored.", writesClaude && "Ignore the machine-specific .mcp.json."].filter(Boolean).join(" "),
+        ...((envPreparation || keepEnv) ? { ignore: {
+          path: path.join(root, ".gitignore"),
+          change: [envPreparation && "Protect .env and its temporary file.", keepEnv && "Verify .env is ignored."].filter(Boolean).join(" "),
         } } : {}),
       },
-      blockedOperations: clientPlan.blockedOperations,
-      decisions: options.decisions ?? {},
-      snapshots: { env: envBefore, ignore: ignoreBefore, selections: { providers, clients }, clientDiscovery: clientPlan.discoveries },
+      snapshots: { env: envBefore, ignore: ignoreBefore, selections: { providers } },
       secretInputs,
       operations: options.operations ?? stages,
     });
@@ -725,20 +479,14 @@ export async function setupCommand(options = {}) {
   writeOutput(stdout, renderPlan(plan));
   if (options.dryRun) {
     writeOutput(stdout, "Dry-run: no prompts, writes, or child processes. Git tracking is verified when applying.");
-    return plan.blockedOperations.length ? 1 : 0;
+    return 0;
   }
-  if (plan.blockedOperations.length && !plan.clientOperations.length) return 1;
   const result = await executePlan(plan, {
     confirm: options.confirm ?? (async (currentPlan) => prompt.confirm?.({ message: `Apply the complete setup plan ${currentPlan.planId}?` }) ?? false),
-    current: options.current ?? (async () => {
-      const currentEnv = await readOptional(envPath);
-      // Rediscovering before every operation is what makes a plan honest: a client the
-      // user reconfigured mid-run invalidates the confirmation instead of being overwritten.
-      return { env: currentEnv, ignore: await readIgnore(), selections: { providers, clients }, clientDiscovery: (await discoverClients()).discoveries };
-    }),
+    current: options.current ?? (async () => ({ env: await readOptional(envPath), ignore: await readIgnore(), selections: { providers } })),
     replan: options.replan ?? (async () => {
       const next = await makePlan();
-      if (!next || (next.blockedOperations.length && !next.clientOperations.length)) return null;
+      if (!next) return null;
       plan = next;
       return next;
     }),
@@ -747,13 +495,9 @@ export async function setupCommand(options = {}) {
   });
   if (result.status !== "completed") writeOutput(stdout, renderRemainingState(result));
   else {
-    const partial = plan.blockedOperations.length > 0;
-    writeOutput(stdout, `Setup ${partial ? "partially applied" : "completed"}: ${result.completed.join(", ") || "nothing to apply"}.`);
-    if (!clients.length) writeOutput(stdout, "No client selected. Rerun setup to register an agent client.");
-    if (plan.clientOperations.some((op) => op.client === "claude" && op.kind !== "remove")) {
-      writeOutput(stdout, "Claude project registration verified. Run claude in this project, approve ticket-analyzer when prompted, then check /mcp. Connection not tested.");
-    }
+    writeOutput(stdout, `Setup completed: ${result.completed.join(", ") || "nothing to apply"}.`);
+    writeOutput(stdout, "Next: run `ticket-analyzer-mcp install` once per machine to register the server with your clients (not needed if you use the Claude plugin).");
   }
   prompt.close?.();
-  return result.status === "completed" && !plan.blockedOperations.length ? 0 : 1;
+  return result.status === "completed" ? 0 : 1;
 }
