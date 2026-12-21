@@ -734,3 +734,45 @@ describe("getAzureStatus", () => {
     expect(status.error).not.toContain("private-marker");
   });
 });
+
+describe("getAzureWorkItem comment requests", () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    process.env.AZURE_DEVOPS_ORG = "TerraTranslations";
+    process.env.AZURE_DEVOPS_PROJECT = "TerraSoft";
+    process.env.AZURE_DEVOPS_PAT = "fake-pat";
+  });
+
+  const node = (id: number, commentCount?: unknown, childIds: number[] = []) => ({
+    id,
+    fields: {
+      "System.Title": `nodo ${id}`, "System.WorkItemType": "Task", "System.State": "New",
+      ...(commentCount === undefined ? {} : { "System.CommentCount": commentCount }),
+    },
+    relations: childIds.map((c) => ({ rel: "System.LinkTypes.Hierarchy-Forward", url: `https://dev.azure.com/o/_apis/wit/workItems/${c}` })),
+  });
+
+  it("requests comments only for nodes that may have them", async () => {
+    const byId: Record<string, unknown> = {
+      "2": node(2, 0), "3": node(3, 2), "4": node(4), "5": node(5, "0"),
+    };
+    const commentUrls: string[] = [];
+    mockFetch.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/comments")) {
+        commentUrls.push(url);
+        return makeResponse(200, { comments: [], totalCount: 0, count: 0 });
+      }
+      if (url.includes("/workitems/1?")) return makeResponse(200, node(1, 1, [2, 3, 4, 5]));
+      const ids = /ids=([\d,]+)/.exec(url)?.[1];
+      if (ids) return makeResponse(200, { value: ids.split(",").map((i) => byId[i]).filter(Boolean) });
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    await getAzureWorkItem(1, false);
+
+    // root (1), child with comments (3), child without the field (4), child with a non-numeric field (5)
+    const requested = commentUrls.map((u) => /workItems\/(\d+)\/comments/.exec(u)?.[1]).sort();
+    expect(requested).toEqual(["1", "3", "4", "5"]);
+  });
+});

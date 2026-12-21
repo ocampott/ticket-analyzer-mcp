@@ -135,6 +135,26 @@ describe("published package layout", () => {
     expect((byId.get(2).tools as Array<{ name: string }>).map((tool) => tool.name).sort()).toEqual(registered.sort());
   });
 
+  test("the built server ships usage instructions and marks every tool's safety annotations", async () => {
+    requireBuild();
+    const replies = await rpc([
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "release-test", version: "0" } } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    ]);
+    const byId = new Map(replies.map((reply) => [reply.id, reply.result]));
+
+    expect(String(byId.get(1).instructions).trim().length).toBeGreaterThan(0);
+    const tools = byId.get(2).tools as Array<{ name: string; title?: string; annotations?: Record<string, boolean> }>;
+    for (const tool of tools) {
+      expect([tool.name, typeof tool.title]).toEqual([tool.name, "string"]);
+      const expected = /^add_.*_comment$/.test(tool.name)
+        ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+        : { readOnlyHint: true, openWorldHint: true };
+      expect([tool.name, tool.annotations]).toEqual([tool.name, expected]);
+    }
+  });
+
   test("the built CLI prints its usage with the version", () => {
     requireBuild();
     const help = execFileSync("node", ["dist/cli.js", "--help"], { cwd: repoRoot, encoding: "utf8" });
@@ -168,21 +188,21 @@ describe("documented commands are runnable", () => {
   });
 });
 
-describe("3.3.1 release metadata and guidance", () => {
+describe("3.4.0 release metadata and guidance", () => {
   test("aligns published metadata without changing the independent workflow contract", () => {
     const packageManifest = packageJson("package.json");
     const lockfile = packageJson("package-lock.json");
     const lockRoot = (lockfile.packages as Record<string, Record<string, unknown>>)[""];
 
-    expect(packageManifest.version).toBe("3.3.1");
-    expect(lockfile.version).toBe("3.3.1");
-    expect(lockRoot.version).toBe("3.3.1");
-    expect(read("src/index.ts")).toContain('version: "3.3.1"');
-    expect(read("bin/cli.js")).toContain('const VERSION = "3.3.1"');
-    expect(read("extensions/ticket-analyzer.js")).toContain('version: "3.3.1"');
-    expect(packageJson(".claude-plugin/plugin.json").version).toBe("3.3.1");
-    expect((packageJson(".claude-plugin/marketplace.json").plugins as Array<Record<string, unknown>>)[0].version).toBe("3.3.1");
-    expect(read("AGENTS.md")).toMatch(/Instruction contract version: 3\.3\.1/);
+    expect(packageManifest.version).toBe("3.4.0");
+    expect(lockfile.version).toBe("3.4.0");
+    expect(lockRoot.version).toBe("3.4.0");
+    expect(read("src/index.ts")).toContain('version: "3.4.0"');
+    expect(read("bin/cli.js")).toContain('const VERSION = "3.4.0"');
+    expect(read("extensions/ticket-analyzer.js")).toContain('version: "3.4.0"');
+    expect(packageJson(".claude-plugin/plugin.json").version).toBe("3.4.0");
+    expect((packageJson(".claude-plugin/marketplace.json").plugins as Array<Record<string, unknown>>)[0].version).toBe("3.4.0");
+    expect(read("AGENTS.md")).toMatch(/Instruction contract version: 3\.4\.0/);
   });
 
   test("generates the confirmed Claude marketplace command", () => {
@@ -240,7 +260,7 @@ describe("3.3.1 release metadata and guidance", () => {
   });
 
   test("pins the Pi package and ships no per-project client machinery", () => {
-    expect(read("skills/setup/references/distribution.md")).toContain("pi install -l npm:ticket-analyzer-mcp@3.3.1");
+    expect(read("skills/setup/references/distribution.md")).toContain("pi install -l npm:ticket-analyzer-mcp@3.4.0");
     for (const removed of ["bin/setup-adapters.js"]) expect(existsSync(`${repoRoot}/${removed}`)).toBe(false);
     expect(read("bin/setup-files.js")).not.toMatch(/SIDECAR|setup-state|CODEX_/);
     expect(read("bin/setup-manager.js")).not.toMatch(/sidecar|setup-state|\.codex|\.mcp\.json/i);
@@ -283,7 +303,7 @@ describe("3.3.1 release metadata and guidance", () => {
     expect(readme).not.toContain("npx");
 
     for (const doc of [piDocs, codexDocs, workflowDocs, codexAdapter]) {
-      expect(doc).toContain("npm install --global ticket-analyzer-mcp@3.3.1");
+      expect(doc).toContain("npm install --global ticket-analyzer-mcp@3.4.0");
       expect(doc).toContain("npm update --global ticket-analyzer-mcp");
       expect(doc).not.toContain("npx");
     }
@@ -356,8 +376,8 @@ describe("3.3.1 release metadata and guidance", () => {
   test("keeps the release changelog current and historically ordered", () => {
     const changelog = read("CHANGELOG.md");
 
-    expect(changelog.startsWith("# Changelog\n\n## [3.3.1] - 2026-12-21")).toBe(true);
-    expect(changelog.indexOf("## [3.3.1]")).toBeLessThan(changelog.indexOf("## [3.1.0] - 2026-12-21"));
+    expect(changelog.startsWith("# Changelog\n\n## [3.4.0] - 2026-12-21")).toBe(true);
+    expect(changelog.indexOf("## [3.4.0]")).toBeLessThan(changelog.indexOf("## [3.1.0] - 2026-12-21"));
     expect(changelog.indexOf("## [3.1.0]")).toBeLessThan(changelog.indexOf("## [3.0.0] - 2026-09-10"));
     expect(changelog.indexOf("## [3.0.0]")).toBeLessThan(changelog.indexOf("## [2.2.2]"));
     expect(changelog).toMatch(/never published to npm/);
@@ -381,9 +401,9 @@ describe("3.3.1 release metadata and guidance", () => {
   test("aligns the active Codex adapter snapshots without changing their contract", () => {
     for (const doc of ["integrations/codex/AGENTS.md", "integrations/codex/AGENTS.template.md"]) {
       const contents = read(doc);
-      expect(contents).toContain("3.3.1");
+      expect(contents).toContain("3.4.0");
       expect(contents).not.toContain("2.2.2");
     }
-    expect(read("AGENTS.md")).toContain("Instruction contract version: 3.3.1");
+    expect(read("AGENTS.md")).toContain("Instruction contract version: 3.4.0");
   });
 });

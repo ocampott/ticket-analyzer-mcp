@@ -18,6 +18,8 @@ export interface NormalizedTicket {
   type: string | null;
   status: string | null;
   labels: string[];
+  /** Azure only: the structured Acceptance Criteria field, which the description text no longer has to name. */
+  acceptanceCriteria?: string;
   comments: { author: string; date: string; text: string }[];
   checklistItems: { text: string; done: boolean }[];
   metadata: {

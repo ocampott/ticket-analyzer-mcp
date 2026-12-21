@@ -62,8 +62,14 @@ export function normalizeAzure(workItem: AzureWorkItemResult): NormalizedTicket 
     source: "azure",
     id: String(workItem.id),
     title: workItem.title,
-    description: [workItem.description, workItem.acceptanceCriteria, workItem.reproSteps]
-      .filter(Boolean).join("\n\n"),
+    // Headings keep the appended fields recognizable once they share one string with the
+    // description, which stays bare so length checks measure its own text.
+    description: [
+      workItem.description,
+      workItem.acceptanceCriteria && `Criterios de aceptación:\n${workItem.acceptanceCriteria}`,
+      workItem.reproSteps && `Pasos de reproducción:\n${workItem.reproSteps}`,
+    ].filter(Boolean).join("\n\n"),
+    acceptanceCriteria: workItem.acceptanceCriteria,
     type: workItem.workItemType || null,
     status: workItem.state || null,
     labels: workItem.tags,

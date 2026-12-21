@@ -13,6 +13,7 @@ import { getJiraIssue, JiraIssueResult, searchJiraIssues, addJiraComment, getJir
 import { getAzureWorkItem, AzureWorkItemResult, AzureWorkItemNode, searchAzureWorkItems, addAzureComment, getAzureStatus, DEFAULT_MAX_DEPTH, DEFAULT_MAX_NODES } from "./azure.js";
 import { getJiraCustomFields } from "./fields.js";
 import { ANALYZE_TICKET_OUTPUT_SCHEMA, handleAnalyzeTicket } from "./analysis/tool.js";
+import { recentReads } from "./recent.js";
 
 function formatDate(iso: string): string {
   return iso.slice(0, 10);
@@ -320,10 +321,47 @@ function formatWorkItemAsMarkdown(
   return lines.join("\n");
 }
 
+const SERVER_INSTRUCTIONS = [
+  "Ticket tools for Trello, Jira and Azure DevOps. Read-only unless a tool says otherwise.",
+  "- Provider: Jira keys look like PROJ-123, Azure DevOps ids are numeric (1646), any other opaque id is a Trello card. Ask when it is ambiguous.",
+  "- Start with include_images and include_text_attachments off. Refetch with them on only when an attachment defines the work (wireframe, .sql, .csv/.json to parse, a screenshot a bug depends on).",
+  "- get_azure_work_item returns the whole tree: read the children before planning, since the requirement is often in a child.",
+  "- If the output says the tree was truncated, raise max_depth or max_nodes and never plan from a truncated tree.",
+  "- analyze_ticket returns deterministic evidence about the ticket, not an implementation plan. It reuses a read of that ticket made in the last two minutes, and fetches it otherwise.",
+  "- Inspect the repository yourself before planning; ticket evidence alone does not prove what the code does.",
+  "- Post a comment (add_*_comment) only when the user asks for it.",
+  "- get_status shows which providers are configured and connected.",
+].join("\n");
+
 const server = new Server(
-  { name: "ticket-analyzer-mcp", version: "3.3.1" },
-  { capabilities: { tools: {} } }
+  { name: "ticket-analyzer-mcp", version: "3.4.0" },
+  { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS }
 );
+
+const TOOL_TITLES: Record<string, string> = {
+  get_trello_card: "Get Trello card",
+  get_jira_issue: "Get Jira issue",
+  search_jira_issues: "Search Jira issues",
+  list_trello_cards: "List Trello cards",
+  add_jira_comment: "Comment on Jira issue",
+  add_trello_comment: "Comment on Trello card",
+  get_azure_work_item: "Get Azure DevOps work item",
+  search_azure_work_items: "Search Azure DevOps work items",
+  add_azure_comment: "Comment on Azure DevOps work item",
+  analyze_ticket: "Analyze ticket",
+  get_status: "Integration status",
+};
+
+function withMeta<T extends { name: string }>(tool: T) {
+  const isComment = /^add_.*_comment$/.test(tool.name);
+  return {
+    ...tool,
+    title: TOOL_TITLES[tool.name],
+    annotations: isComment
+      ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+      : { readOnlyHint: true, openWorldHint: true },
+  };
+}
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
@@ -545,14 +583,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "analyze_ticket",
-        description: "Analyze a Jira issue, Trello card, Azure DevOps work item, or normalized ticket and return deterministic ticket-only evidence. Repository-unverified inferences are labeled; this is not a final implementation plan.",
+        description: "Analyze a Jira issue, Trello card, Azure DevOps work item, or normalized ticket and return deterministic ticket-only evidence. Repository-unverified inferences are labeled; this is not a final implementation plan. When given an id it reuses the read of that ticket made in the last two minutes by a get_* tool (whatever options it used) and fetches it otherwise; the output says when it reused one.",
         inputSchema: {
           type: "object",
           properties: {
             id: { type: "string", description: "Jira issue key, Trello card ID, or Azure DevOps work item ID" },
             ticket: { type: "object", description: "Optional normalized ticket payload; use this instead of id" },
             source: { type: "string", enum: ["jira", "trello", "azure", "auto"], description: "Platform (default: auto-detect by ID format)" },
-            format: { type: "string", enum: ["both", "json", "markdown"], description: "Output format (default: both)" },
+            format: { type: "string", enum: ["markdown", "json", "both"], description: "Output format (default: markdown, a readable report). json returns only the JSON block; both returns the report plus the JSON block. The structured result is always returned alongside, so json/both rarely add anything." },
           },
           oneOf: [{ required: ["id"] }, { required: ["ticket"] }],
         },
@@ -566,7 +604,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           properties: {},
         },
       },
-    ],
+    ].map(withMeta),
   };
 });
 
@@ -600,6 +638,7 @@ async function callTool(name: string, args: unknown) {
     }
 
     const { card, images, textAttachments } = await getTrelloCard(cardId, includeImages, maxComments, includeTextAttachments);
+    recentReads.record("trello", cardId, card);
 
     const content: Array<
       | { type: "text"; text: string }
@@ -626,6 +665,7 @@ async function callTool(name: string, args: unknown) {
     }
 
     const { issue, images, textAttachments } = await getJiraIssue(issueKey, includeImages, maxComments, includeTextAttachments);
+    recentReads.record("jira", issueKey, issue);
 
     const content: Array<
       | { type: "text"; text: string }
@@ -695,6 +735,7 @@ async function callTool(name: string, args: unknown) {
     }
 
     await addJiraComment(issueKey, text);
+    recentReads.forget("jira", issueKey); // a later analysis must see the new comment
     return { content: [{ type: "text", text: `Comentario agregado a ${issueKey}.` }] };
   }
 
@@ -711,6 +752,7 @@ async function callTool(name: string, args: unknown) {
     }
 
     await addTrelloComment(cardId, text);
+    recentReads.forget("trello", cardId);
     return { content: [{ type: "text", text: `Comentario agregado a la card ${cardId}.` }] };
   }
 
@@ -734,6 +776,7 @@ async function callTool(name: string, args: unknown) {
     }
 
     const { workItem, images, textAttachments } = await getAzureWorkItem(workItemId, includeImages, maxComments, includeTextAttachments, maxDepth, maxNodes);
+    recentReads.record("azure", workItemId, workItem);
 
     const content: Array<
       | { type: "text"; text: string }
@@ -782,6 +825,7 @@ async function callTool(name: string, args: unknown) {
     }
 
     await addAzureComment(workItemId, text);
+    recentReads.forget("azure", workItemId);
     return { content: [{ type: "text", text: `Comentario agregado al work item ${workItemId}.` }] };
   }
 

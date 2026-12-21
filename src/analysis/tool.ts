@@ -2,6 +2,7 @@ import { publicError, redactStructured } from "../security.js";
 import { getAzureWorkItem } from "../azure.js";
 import { getJiraIssue } from "../jira.js";
 import { getTrelloCard } from "../trello.js";
+import { recentReads } from "../recent.js";
 import { analyzeTicket } from "./index.js";
 import { normalizeAzure, normalizeJira, normalizeTrello } from "./normalize.js";
 import { renderMarkdown } from "./render.js";
@@ -63,13 +64,29 @@ export const ANALYZE_TICKET_OUTPUT_SCHEMA = {
   ],
 };
 
+type PartialRead = { truncated?: boolean; commentPagination?: { complete: boolean }; children?: PartialRead[] };
+
+function hasIncompleteComments(node: PartialRead): boolean {
+  return node.commentPagination?.complete === false || (node.children ?? []).some(hasIncompleteComments);
+}
+
+// The analysis only sees what was read, so a partial read must not pass for the whole ticket.
+function incompleteNote(read: PartialRead): string | undefined {
+  const missing = [
+    read.truncated && "el árbol está truncado (subir max_depth o max_nodes)",
+    hasIncompleteComments(read) && "faltan comentarios (subir max_comments)",
+  ].filter(Boolean);
+  if (missing.length === 0) return undefined;
+  return `_Lectura incompleta: ${missing.join("; ")}. El análisis no cubre lo que falta: volver a leer el ticket antes de planificar._`;
+}
+
 export async function handleAnalyzeTicket(args: AnalyzeTicketArgs): Promise<{
   content: { type: "text"; text: string }[];
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }> {
   const id = args.id;
-  const format = args.format ?? "both";
+  const format = args.format ?? "markdown";
 
   if (!args.ticket && (!id || typeof id !== "string")) {
     return { content: [{ type: "text", text: "Error: se requiere el parámetro id o ticket" }], isError: true };
@@ -78,6 +95,8 @@ export async function handleAnalyzeTicket(args: AnalyzeTicketArgs): Promise<{
 
   try {
     let pkg: ContextPackage;
+    let reusedAgeSeconds: number | undefined;
+    let incomplete: string | undefined;
     if (args.ticket) {
       pkg = analyzeTicket(args.ticket);
     } else {
@@ -85,24 +104,52 @@ export async function handleAnalyzeTicket(args: AnalyzeTicketArgs): Promise<{
         ? args.source
         : JIRA_KEY_RE.test(id!) ? "jira" : AZURE_ID_RE.test(id!) ? "azure" : "trello";
 
+      // The analysis runs on what the agent last read: a read made in the last two minutes is
+      // reused whatever options it used; otherwise fetch and remember it for the next call.
       if (source === "jira") {
-        const { issue } = await getJiraIssue(id!, false);
-        pkg = analyzeTicket(normalizeJira(issue));
+        const hit = recentReads.get("jira", id!);
+        let issue = hit?.data;
+        if (hit) reusedAgeSeconds = hit.ageSeconds;
+        else {
+          issue = (await getJiraIssue(id!, false)).issue;
+          recentReads.record("jira", id!, issue);
+        }
+        incomplete = incompleteNote(issue!);
+        pkg = analyzeTicket(normalizeJira(issue!));
       } else if (source === "azure") {
         const workItemId = Number(id);
         if (!Number.isSafeInteger(workItemId) || workItemId <= 0) {
           return { content: [{ type: "text", text: "Error: id de Azure debe ser un entero positivo" }], isError: true };
         }
-        const { workItem } = await getAzureWorkItem(workItemId, false);
-        pkg = analyzeTicket(normalizeAzure(workItem));
+        const hit = recentReads.get("azure", workItemId);
+        let workItem = hit?.data;
+        if (hit) reusedAgeSeconds = hit.ageSeconds;
+        else {
+          workItem = (await getAzureWorkItem(workItemId, false)).workItem;
+          recentReads.record("azure", workItemId, workItem);
+        }
+        incomplete = incompleteNote(workItem!);
+        pkg = analyzeTicket(normalizeAzure(workItem!));
       } else {
-        const { card } = await getTrelloCard(id!, false);
-        pkg = analyzeTicket(normalizeTrello(card, id!));
+        const hit = recentReads.get("trello", id!);
+        let card = hit?.data;
+        if (hit) reusedAgeSeconds = hit.ageSeconds;
+        else {
+          card = (await getTrelloCard(id!, false)).card;
+          recentReads.record("trello", id!, card);
+        }
+        incomplete = incompleteNote(card!);
+        pkg = analyzeTicket(normalizeTrello(card!, id!));
       }
     }
 
     pkg = redactStructured(pkg);
     const parts: string[] = [];
+    // Neither note goes into json: a caller that asked for it parses the text as one JSON block.
+    if (reusedAgeSeconds !== undefined && format !== "json") {
+      parts.push(`_Análisis sobre la lectura de este ticket hecha hace ${reusedAgeSeconds} s; no se volvió a consultar._`);
+    }
+    if (incomplete && format !== "json") parts.push(incomplete);
     if (format !== "json") parts.push(renderMarkdown(pkg));
     if (format !== "markdown") parts.push("```json\n" + JSON.stringify(pkg, null, 2) + "\n```");
     return { content: [{ type: "text", text: parts.join("\n\n") }], structuredContent: { ...pkg } };
