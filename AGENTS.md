@@ -1,6 +1,6 @@
 # Ticket Analyzer Agent Workflow
 
-**Instruction contract version: 3.3.0**
+**Instruction contract version: 3.3.1**
 
 This file is the canonical, client-neutral workflow for agents consuming `ticket-analyzer-mcp`. It applies to natural-language requests first; slash commands are compatibility aliases supplied by client adapters.
 
