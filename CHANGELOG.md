@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.4.0] - 2026-12-21
+
+### Changed
+
+- Azure DevOps: comments are no longer requested for work items that have none (`System.CommentCount` is 0), the remaining comment requests run eight at a time instead of three, and the parent and related summaries are fetched alongside them. Against a simulated server with 300 ms per request, a 40-item tree went from about 4.8 s to between 1.6 s and 2.1 s.
+- `analyze_ticket` reuses a read of the same ticket made in the last two minutes (by `get_trello_card`, `get_jira_issue`, `get_azure_work_item` or an earlier analysis) instead of fetching it again, and says so in its report. Posting a comment discards the stored read.
+- `analyze_ticket` returns the Markdown report by default. `format: "both"` and `format: "json"` still return the JSON block.
+- Keywords match whole words, with plurals, instead of substrings: "latest" no longer counts as "test", nor "address" as "add".
+
+### Added
+
+- Every tool has a title and annotations: reading tools are marked read-only, so clients can approve them without asking.
+- The server sends usage instructions to the client: how the provider is inferred from the id, when to fetch attachments, and how to handle a truncated Azure tree.
+- `analyze_ticket` says when the read it analyzed was incomplete (truncated tree or missing comments).
+
+### Fixed
+
+- A filled Acceptance Criteria field in Azure DevOps is no longer reported as missing acceptance criteria.
+
 ## [3.3.1] - 2026-12-21
 
 ### Added

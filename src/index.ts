@@ -334,7 +334,7 @@ const SERVER_INSTRUCTIONS = [
 ].join("\n");
 
 const server = new Server(
-  { name: "ticket-analyzer-mcp", version: "3.3.1" },
+  { name: "ticket-analyzer-mcp", version: "3.4.0" },
   { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS }
 );
 
