@@ -72,6 +72,12 @@ describe("published package layout", () => {
     expect(published.filter((file) => /\.(map|d\.ts)$|\.test\.|^(bin|extensions|node_modules)\//.test(file))).toEqual([]);
   });
 
+  test("declares the MIT license and ships its text", () => {
+    expect(packageJson("package.json").license).toBe("MIT");
+    expect(read("LICENSE")).toMatch(/^MIT License/);
+    expect(packedFiles()).toContain("LICENSE");
+  });
+
   test("points the binary and the Pi manifest at the bundles", () => {
     const manifest = packageJson("package.json");
     expect(manifest.bin).toEqual({ "ticket-analyzer-mcp": "dist/cli.js" });

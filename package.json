@@ -2,6 +2,7 @@
   "name": "ticket-analyzer-mcp",
   "version": "3.3.0",
   "description": "Client-neutral MCP server for Trello cards, Jira issues and Azure DevOps work items",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ocampott/ticket-analyzer-mcp.git"
