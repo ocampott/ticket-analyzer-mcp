@@ -163,6 +163,8 @@ export async function prepareAtomicWrite({ root, target, before, editResult, mod
   return preparation;
 }
 
+// Resolves to <package root>/dist/index.js from bin/ (checkout) and from dist/ (bundle): it relies on
+// the bundle living in a folder named `dist` directly under the package root.
 export const LOCAL_SERVER_ENTRY = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 
 const fsMethod = (filesystem, name, fallback) => filesystem?.[name] ?? fallback;

@@ -3,14 +3,19 @@ import { accessSync, constants as fsConstants, existsSync, statSync } from "node
 import { spawn } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
-import { checkbox, confirm, input as inquirerInput, password } from "@inquirer/prompts";
+// Imported one by one: the @inquirer/prompts barrel also loads the editor prompt, whose encoding
+// tables (iconv-lite, chardet) would add about 640 KB to the CLI bundle for a prompt it never shows.
+import checkbox from "@inquirer/checkbox";
+import confirm from "@inquirer/confirm";
+import inquirerInput from "@inquirer/input";
+import password from "@inquirer/password";
 import dotenv from "dotenv";
 import { resolveProjectRoot, setupCommand as runSetupManager } from "./setup-manager.js";
 import { PROVIDER_ENV_VARS, PROVIDER_SECRET_KEYS, isSecretKey } from "./setup-files.js";
 import { installCommand, parseInstallArgs } from "./install.js";
 import { parseUpdateArgs, updateCommand } from "./update.js";
 
-const VERSION = "3.2.1";
+const VERSION = "3.3.0";
 const ENV_FILE_VARIABLE = "TICKET_ANALYZER_ENV_FILE";
 const PROVIDERS = {
   trello: ["TRELLO_API_KEY", "TRELLO_TOKEN"],
@@ -316,9 +321,10 @@ export async function doctorCommand(options = {}) {
       if (process.env[key] === undefined && typeof values[key] === "string") process.env[key] = values[key];
     }
     providerStatus = {
-      trello: async () => (await import("../dist/trello.js")).getTrelloStatus(),
-      jira: async () => (await import("../dist/jira.js")).getJiraStatus(),
-      azure: async () => (await import("../dist/azure.js")).getAzureStatus(),
+      // Taken from the TypeScript sources: the build bundles them into the CLI, loaded on demand.
+      trello: async () => (await import("../src/trello.ts")).getTrelloStatus(),
+      jira: async () => (await import("../src/jira.ts")).getJiraStatus(),
+      azure: async () => (await import("../src/azure.ts")).getAzureStatus(),
     };
   }
 
@@ -345,7 +351,7 @@ export async function doctorCommand(options = {}) {
 
 function helpText() {
   return [
-    "ticket-analyzer-mcp 3.2.1",
+    "ticket-analyzer-mcp 3.3.0",
     "",
     "Usage:",
     "  ticket-analyzer-mcp              Start the MCP server over stdio",
@@ -448,6 +454,8 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
     return 1;
   }
   if (options.startServer) return options.startServer();
-  await import("../dist/index.js");
+  // Relies on this file living in a folder named `dist` or `bin` directly under the package root:
+  // from either, ../dist/index.js is the one server bundle (the CLI bundle must not inline a copy).
+  await import(new URL("../dist/index.js", import.meta.url).href);
   return 0;
 }

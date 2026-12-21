@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.3.0] - 2026-12-21
+
+### Changed
+
+- The package is published with no runtime dependencies. The server, the CLI and the Pi extension are bundled with esbuild into `dist/index.js`, `dist/cli.js` and `dist/pi-extension.js`, so `npm install` fetches one package instead of 128 and the installed size drops from 29 MB to about 1.2 MB. `dist/index.js` stays the server entry, so existing client registrations keep working.
+- The `ticket-analyzer-mcp` binary now points at `dist/cli.js`. From a checkout, run `npm run build` first and use `node dist/cli.js`.
+- The CLI imports only the prompts it shows, which removes the unused editor prompt and its encoding tables from the bundle.
+- Source maps, type declarations, the unbundled sources, `CLAUDE.md` and `CHANGELOG.md` are no longer part of the published package.
+
+### Added
+
+- `dist/THIRD_PARTY_LICENSES.txt` lists the license of every bundled package.
+- `npm run typecheck`, run by CI before the tests, because the build no longer type-checks.
+
 ## [3.2.1] - 2026-12-21
 
 ### Changed

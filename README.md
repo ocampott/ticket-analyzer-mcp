@@ -77,7 +77,7 @@ Las imágenes y los adjuntos de texto son opcionales (`include_images` e `includ
 
 ### Novedades
 
-- **3.2.1**: el README suma esta sección, para ver de un vistazo qué cambió en cada versión.
+- **3.3.0**: la instalación es mucho más rápida y liviana. Antes npm bajaba 128 paquetes y el servidor ocupaba 29 MB; ahora todo viene incluido en tres archivos, npm baja un solo paquete y ocupa cerca de 1,2 MB. Instalar y actualizar tarda segundos. No cambia ningún comando ni hace falta volver a configurar nada.
 - **3.2.0**: nuevo comando `ticket-analyzer-mcp update`, para pasar a la última versión sin hacerlo a mano. Antes había que desinstalar el paquete, instalarlo de nuevo y volver a registrar el servidor en cada cliente. Ahora un solo comando muestra lo que va a hacer, pide una confirmación y hace los tres pasos. Las credenciales guardadas en los proyectos no se tocan.
 - **3.1.0**: la instalación se divide en dos comandos. `install` registra el servidor en Claude Code y Codex una sola vez por máquina, y `setup` guarda las credenciales de cada proyecto. Antes el servidor se registraba proyecto por proyecto. Además, el servidor encuentra el `.env` aunque el cliente se abra desde una subcarpeta del proyecto.
 
@@ -156,7 +156,7 @@ Images and text attachments are opt-in (`include_images` and `include_text_attac
 
 ### What's new
 
-- **3.2.1**: the README gains this section, so each release shows what changed at a glance.
+- **3.3.0**: installation is much faster and lighter. Before, npm downloaded 128 packages and the server took 29 MB; now everything ships inside three files, npm downloads a single package and it takes about 1.2 MB. Installing and updating takes seconds. No command changes and nothing needs to be configured again.
 - **3.2.0**: new `ticket-analyzer-mcp update` command, to move to the latest version without doing it by hand. Before, you had to uninstall the package, install it again and register the server with each client again. Now one command shows what it will do, asks one confirmation and does all three steps. Credentials stored in your projects are left alone.
 - **3.1.0**: installation is split into two commands. `install` registers the server with Claude Code and Codex once per machine, and `setup` stores the credentials of each project. Before, the server was registered project by project. The server also finds `.env` when the client is opened from a subfolder of the project.
 

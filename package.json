@@ -1,6 +1,6 @@
 {
   "name": "ticket-analyzer-mcp",
-  "version": "3.2.1",
+  "version": "3.3.0",
   "description": "Client-neutral MCP server for Trello cards, Jira issues and Azure DevOps work items",
   "repository": {
     "type": "git",
@@ -16,11 +16,11 @@
   ],
   "main": "dist/index.js",
   "bin": {
-    "ticket-analyzer-mcp": "bin/pm-mcp.js"
+    "ticket-analyzer-mcp": "dist/cli.js"
   },
   "pi": {
     "extensions": [
-      "./extensions/ticket-analyzer.js"
+      "./dist/pi-extension.js"
     ],
     "skills": [
       "./skills/analyze-ticket",
@@ -29,45 +29,34 @@
     ]
   },
   "files": [
-    "dist/**/*.js",
-    "dist/**/*.d.ts",
-    "dist/**/*.js.map",
-    "dist/**/*.d.ts.map",
-    "!dist/**/__fixtures__/**",
-    "!dist/**/*.test.*",
-    "bin/pm-mcp.js",
-    "bin/cli.js",
-    "bin/install.js",
-    "bin/update.js",
-    "bin/setup-manager.js",
-    "bin/setup-files.js",
-    "extensions/ticket-analyzer.js",
+    "dist/",
     "skills/",
     "integrations/",
     "docs/agent-workflow.md",
     "docs/codex-install.md",
     "docs/pi-install.md",
     "AGENTS.md",
-    "CLAUDE.md",
-    "CHANGELOG.md",
     ".claude-plugin/",
     ".mcp.json",
     ".env.example"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
     "start": "node dist/index.js",
     "test": "NODE_OPTIONS='--experimental-vm-modules' jest",
     "prepublishOnly": "npm run build"
   },
-  "dependencies": {
-    "@inquirer/prompts": "7.3.2",
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "dotenv": "^16.6.1"
-  },
   "devDependencies": {
+    "@inquirer/checkbox": "4.3.2",
+    "@inquirer/confirm": "5.1.21",
+    "@inquirer/input": "4.3.1",
+    "@inquirer/password": "4.0.23",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "@types/jest": "^29.5.0",
     "@types/node": "^20.0.0",
+    "dotenv": "^16.6.1",
+    "esbuild": "^0.28.2",
     "jest": "^29.5.0",
     "ts-jest": "^29.1.0",
     "typescript": "^5.0.0"
