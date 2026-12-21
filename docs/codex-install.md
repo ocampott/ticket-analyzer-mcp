@@ -6,10 +6,8 @@ Use Node.js 18 or newer. Registration is one command per machine; credentials ar
 
 ## Register once per machine
 
-Version 3.0.0 is not published on npm yet; until it is, build a checkout (`npm ci --ignore-scripts && npm run build`) and run `node /path/to/pm-mcp/bin/pm-mcp.js` where this guide says `ticket-analyzer-mcp`.
-
 ```bash
-npm install --global ticket-analyzer-mcp@3.0.0   # once a version with this flow is published
+npm install --global ticket-analyzer-mcp@3.1.0
 ticket-analyzer-mcp install --clients codex
 ```
 
@@ -29,7 +27,7 @@ Select the required providers. Setup prints only the absolute `.env` path, never
 
 Codex decides which projects are trusted; this tool never reads or changes trust settings. Trust the project from Codex itself if you want it to read project instructions such as `AGENTS.md`.
 
-To remove the registration later, run `codex mcp remove ticket-analyzer`. Update the central version with `npm update --global ticket-analyzer-mcp`. For a central pin, install an exact version such as `npm install --global ticket-analyzer-mcp@3.0.0`. The project-local alternative, `npm install ticket-analyzer-mcp@3.0.0`, is isolated to that project and is not the recommended central policy. The registration points at an absolute path, so rerun the removal and `install` if that path or your Node version changes.
+To remove the registration later, run `codex mcp remove ticket-analyzer`. Update the central version with `npm update --global ticket-analyzer-mcp`. For a central pin, install an exact version such as `npm install --global ticket-analyzer-mcp@3.1.0`. The project-local alternative, `npm install ticket-analyzer-mcp@3.1.0`, is isolated to that project and is not the recommended central policy. The registration points at an absolute path, so rerun the removal and `install` if that path or your Node version changes.
 
 ## Provider fields
 

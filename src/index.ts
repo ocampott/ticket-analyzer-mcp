@@ -321,7 +321,7 @@ function formatWorkItemAsMarkdown(
 }
 
 const server = new Server(
-  { name: "ticket-analyzer-mcp", version: "3.0.0" },
+  { name: "ticket-analyzer-mcp", version: "3.1.0" },
   { capabilities: { tools: {} } }
 );
 

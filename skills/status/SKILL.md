@@ -4,7 +4,7 @@ description: "Trigger: /ticket-analyzer:status. Check configured providers and t
 license: "NOASSERTION"
 metadata:
   author: "ocampott"
-  version: "3.0.0"
+  version: "3.1.0"
 disable-model-invocation: true
 user-invocable: true
 ---

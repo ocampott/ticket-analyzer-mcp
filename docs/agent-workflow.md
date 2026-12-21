@@ -6,7 +6,7 @@
 
 `ticket-analyzer-mcp install` registers the server once for the current user, so it works in any project. `ticket-analyzer-mcp setup` stores the provider credentials in each project's ignored `.env`. Run `install` once per machine and `setup` once per project.
 
-For a local checkout, build with `npm ci --ignore-scripts` and `npm run build` and set `PM_MCP` to its absolute path. Version 3.0.0 is not published on npm yet, so this is the way to run it today:
+For a local checkout, build with `npm ci --ignore-scripts` and `npm run build` and set `PM_MCP` to its absolute path. This is the way to run a development build:
 
 ```bash
 node "$PM_MCP/bin/pm-mcp.js" install              # once per machine
@@ -16,15 +16,15 @@ node "$PM_MCP/bin/pm-mcp.js" setup --providers trello   # once per project, in a
 
 One provider is enough. `install` runs `claude mcp add --scope user ticket-analyzer -- <node> <checkout>/dist/index.js` and/or `codex mcp add ticket-analyzer -- <node> <checkout>/dist/index.js`, never with an `--env` or a secret. The Claude Code plugin (marketplace install or `claude --plugin-dir <checkout>`) already provides the server: for Claude, `install` and the plugin are alternatives, so do not register the same server twice.
 
-For a published distribution instead, once a version with this flow exists:
+For the published distribution instead:
 
 ```bash
-npm install --global ticket-analyzer-mcp@3.0.0
+npm install --global ticket-analyzer-mcp@3.1.0
 ticket-analyzer-mcp install
 ticket-analyzer-mcp setup
 ```
 
-Setup writes selected credentials to the ignored project-local `.env`, preserves unrelated keys, and never prints secrets. Users update the central version with `npm update --global ticket-analyzer-mcp`; reinstall an exact global version to pin it. The alternative `npm install ticket-analyzer-mcp@3.0.0` is isolated to one project.
+Setup writes selected credentials to the ignored project-local `.env`, preserves unrelated keys, and never prints secrets. Users update the central version with `npm update --global ticket-analyzer-mcp`; reinstall an exact global version to pin it. The alternative `npm install ticket-analyzer-mcp@3.1.0` is isolated to one project.
 
 Setup prints a complete, secret-free plan and asks for one confirmation covering the whole plan, protects the project `.env` before writing it, and stops without rollback if a stage fails.
 

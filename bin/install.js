@@ -9,7 +9,7 @@ const SERVER_NAME = "ticket-analyzer";
 const NEUTRAL_CWD = tmpdir();
 const ABSENT = /No MCP server named/i;
 const PI_MANUAL_STEP =
-  "Pi is not registered by this command. Install its package yourself: pi install npm:ticket-analyzer-mcp@<version> (see docs/pi-install.md).";
+  "Pi is not registered by this command. Install its package yourself: pi install npm:ticket-analyzer-mcp (see docs/pi-install.md).";
 
 // Each client is probed with its own CLI before anything is added. Codex replaces an existing
 // entry of the same name without complaint, so the probe is what keeps `install` additive.

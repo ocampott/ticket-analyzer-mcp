@@ -72,21 +72,21 @@ describe("documented commands are runnable", () => {
   });
 });
 
-describe("3.0.0 release metadata and guidance", () => {
+describe("3.1.0 release metadata and guidance", () => {
   test("aligns published metadata without changing the independent workflow contract", () => {
     const packageManifest = packageJson("package.json");
     const lockfile = packageJson("package-lock.json");
     const lockRoot = (lockfile.packages as Record<string, Record<string, unknown>>)[""];
 
-    expect(packageManifest.version).toBe("3.0.0");
-    expect(lockfile.version).toBe("3.0.0");
-    expect(lockRoot.version).toBe("3.0.0");
-    expect(read("src/index.ts")).toContain('version: "3.0.0"');
-    expect(read("bin/cli.js")).toContain('const VERSION = "3.0.0"');
-    expect(read("extensions/ticket-analyzer.js")).toContain('version: "3.0.0"');
-    expect(packageJson(".claude-plugin/plugin.json").version).toBe("3.0.0");
-    expect((packageJson(".claude-plugin/marketplace.json").plugins as Array<Record<string, unknown>>)[0].version).toBe("3.0.0");
-    expect(read("AGENTS.md")).toMatch(/Instruction contract version: 3\.0\.0/);
+    expect(packageManifest.version).toBe("3.1.0");
+    expect(lockfile.version).toBe("3.1.0");
+    expect(lockRoot.version).toBe("3.1.0");
+    expect(read("src/index.ts")).toContain('version: "3.1.0"');
+    expect(read("bin/cli.js")).toContain('const VERSION = "3.1.0"');
+    expect(read("extensions/ticket-analyzer.js")).toContain('version: "3.1.0"');
+    expect(packageJson(".claude-plugin/plugin.json").version).toBe("3.1.0");
+    expect((packageJson(".claude-plugin/marketplace.json").plugins as Array<Record<string, unknown>>)[0].version).toBe("3.1.0");
+    expect(read("AGENTS.md")).toMatch(/Instruction contract version: 3\.1\.0/);
   });
 
   test("generates the confirmed Claude marketplace command", () => {
@@ -129,19 +129,23 @@ describe("3.0.0 release metadata and guidance", () => {
     expect(cli).not.toContain("pm-mcp.js");
     expect(install).toContain('"--scope", "user"');
     expect(install).not.toMatch(/--env\b|TICKET_ANALYZER_ENV_FILE/);
-    for (const doc of ["README.md", "skills/setup/SKILL.md", "docs/agent-workflow.md"]) {
+    const readmeText = read("README.md");
+    expect(readmeText).toContain("npm link");
+    expect(readmeText).toMatch(/ticket-analyzer-mcp install/);
+    expect(readmeText).toMatch(/once per machine/i);
+    expect(readmeText).toMatch(/once per project/i);
+    for (const doc of ["skills/setup/SKILL.md", "docs/agent-workflow.md"]) {
       const guidance = read(doc);
       expect(guidance).toContain('node "$PM_MCP/bin/pm-mcp.js" install');
       expect(guidance).toContain('node "$PM_MCP/bin/pm-mcp.js" setup --providers');
       expect(guidance).toContain("--plugin-dir");
       expect(guidance).toMatch(/once per machine/i);
       expect(guidance).toMatch(/once per project/i);
-      expect(guidance).toMatch(/not published on npm yet|not on npm yet/i);
     }
   });
 
   test("pins the Pi package and ships no per-project client machinery", () => {
-    expect(read("skills/setup/references/distribution.md")).toContain("pi install -l npm:ticket-analyzer-mcp@3.0.0");
+    expect(read("skills/setup/references/distribution.md")).toContain("pi install -l npm:ticket-analyzer-mcp@3.1.0");
     for (const removed of ["bin/setup-adapters.js"]) expect(existsSync(`${repoRoot}/${removed}`)).toBe(false);
     expect(read("bin/setup-files.js")).not.toMatch(/SIDECAR|setup-state|CODEX_/);
     expect(read("bin/setup-manager.js")).not.toMatch(/sidecar|setup-state|\.codex|\.mcp\.json/i);
@@ -181,94 +185,109 @@ describe("3.0.0 release metadata and guidance", () => {
     const setupSkill = read("skills/setup/SKILL.md");
     const codexAdapter = read("integrations/codex/README.md");
 
-    expect(readme).toContain("npm install --global ticket-analyzer-mcp@3.0.0");
+    expect(readme).toContain("npm install --global ticket-analyzer-mcp");
     expect(readme).toContain("npm update --global ticket-analyzer-mcp");
-    expect(readme).toContain("Without --global: version isolated per project.");
-    expect(readme).toContain("With --global: one central version for the whole machine.");
     expect(readme).not.toContain("npx");
 
-    for (const doc of [piDocs, codexDocs, workflowDocs, setupSkill, codexAdapter]) {
-      expect(doc).toContain("npm install --global ticket-analyzer-mcp@3.0.0");
+    for (const doc of [piDocs, codexDocs, workflowDocs, codexAdapter]) {
+      expect(doc).toContain("npm install --global ticket-analyzer-mcp@3.1.0");
       expect(doc).toContain("npm update --global ticket-analyzer-mcp");
       expect(doc).not.toContain("npx");
     }
     expect(codexDocs).toContain("codex mcp add ticket-analyzer -- <node>");
     expect(codexAdapter).toContain("codex mcp add ticket-analyzer -- <node>");
     expect(piDocs).toContain("pi update npm:ticket-analyzer-mcp");
+    expect(setupSkill).toContain("npm install --global ticket-analyzer-mcp");
     expect(readme).not.toMatch(/ticket-analyzer-mcp\s+update\b/);
   });
 
-  test("publishes the bilingual install and setup guidance", () => {
-    const readme = read("README.md");
-
-    expect(readme).toContain("### Cómo funciona `install`");
-    expect(readme).toContain("### Cómo funciona `setup`");
-    expect(readme).toContain("### How `install` works");
-    expect(readme).toContain("### How `setup` works");
-    expect(readme).toContain("ticket-analyzer-mcp setup --dry-run --providers trello,jira");
-    expect(readme).toMatch(/una sola confirmación para todo el plan/i);
-    expect(readme).toMatch(/one confirmation covering the whole plan/i);
-    expect(readme).toMatch(/entorno limitado, sin credenciales y sin `--env`/i);
-    expect(readme).toMatch(/limited environment, no credentials and no `--env`/i);
-    expect(readme).toMatch(/`install` y el plugin son alternativas/i);
-    expect(readme).toMatch(/`install` and the plugin are alternatives/i);
-    expect(readme).toMatch(/no está publicada en npm/i);
-    expect(readme).toMatch(/not published on npm yet/i);
+  test("documents npm as the install path with no leftover not-published caveat", () => {
+    for (const doc of [...ACTIVE_USER_DOCS, "skills/setup/references/distribution.md", "integrations/codex/AGENTS.md"]) {
+      expect([doc, /not (?:yet )?(?:published|on npm)|latest published|published versions only/i.test(read(doc))]).toEqual([doc, false]);
+    }
+    expect(read("README.md")).toContain("npm install --global ticket-analyzer-mcp");
   });
 
-  test("states the safety boundaries install and setup actually keep", () => {
-    const readme = read("README.md");
-
-    expect(readme).toMatch(/--dry-run` muestra el mismo plan y no escribe nada/i);
-    expect(readme).toMatch(/--dry-run` prints the same plan and writes nothing/i);
-    expect(readme).toMatch(/no revierte nada automáticamente/i);
-    expect(readme).toMatch(/rolls nothing back automatically/i);
-    expect(readme).toMatch(/nunca reemplaza ni elimina un registro/i);
-    expect(readme).toMatch(/never replaces or removes a registration/i);
+  test("keeps the install output safe to paste into a shell", () => {
+    expect(read("bin/install.js")).not.toMatch(/<version>/);
   });
 
-  test("puts the install and setup flow before labeled manual recovery guidance", () => {
+  test("publishes the same README structure in Spanish and English", () => {
     const readme = read("README.md");
-    const spanishFlow = readme.indexOf("### Cómo funciona `setup`");
-    const spanishManual = readme.indexOf("### Configuración manual");
-    const englishFlow = readme.indexOf("### How `setup` works");
-    const englishManual = readme.indexOf("### Manual recovery");
+    const spanish = readme.slice(readme.indexOf("## Español"), readme.indexOf("## English"));
+    const english = readme.slice(readme.indexOf("## English"));
+    expect(readme.indexOf("## Español")).toBeGreaterThanOrEqual(0);
+    expect(readme.indexOf("## Español")).toBeLessThan(readme.indexOf("## English"));
 
-    expect(spanishFlow).toBeGreaterThanOrEqual(0);
-    expect(spanishManual).toBeGreaterThan(spanishFlow);
-    expect(englishFlow).toBeGreaterThanOrEqual(0);
-    expect(englishManual).toBeGreaterThan(englishFlow);
-    expect(readme).toMatch(/Configuración manual[\s\S]*no está en el `PATH`[\s\S]*Codex/);
-    expect(readme).toMatch(/Manual recovery[\s\S]*not on `PATH`[\s\S]*Codex/);
-    expect(readme).toMatch(/`install` never replaces an existing registration/i);
+    const headings = (text: string) => (text.match(/^### /gm) ?? []).length;
+    const tables = (text: string) => (text.match(/^\|[-| ]+\|$/gm) ?? []).length;
+    expect(headings(spanish)).toBe(headings(english));
+    expect(tables(spanish)).toBe(tables(english));
+    expect(headings(english)).toBe(9);
+
+    for (const half of [spanish, english]) {
+      for (const command of [
+        "npm install --global ticket-analyzer-mcp",
+        "ticket-analyzer-mcp install",
+        "ticket-analyzer-mcp setup",
+        "ticket-analyzer-mcp status",
+        "ticket-analyzer-mcp doctor",
+        "setup --dry-run",
+        "install --dry-run",
+        "TICKET_ANALYZER_ENV_FILE",
+        "Work Items: Read",
+        "dev.azure.com",
+        "claude mcp remove ticket-analyzer",
+        "codex mcp remove ticket-analyzer",
+      ]) {
+        expect([command, half.includes(command)]).toEqual([command, true]);
+      }
+    }
+  });
+
+  test("lists exactly the tools the server registers and the commands --help prints", () => {
+    const readme = read("README.md");
+    const tools = [...read("src/index.ts").matchAll(/name: "([a-z_]+)",\n\s+description:/g)].map((match) => match[1]);
+    expect(tools.length).toBeGreaterThan(0);
+    for (const tool of tools) expect([tool, readme.split(`\`${tool}\``).length - 1]).toEqual([tool, 2]);
+
+    const help = execFileSync("node", ["bin/pm-mcp.js", "--help"], { cwd: repoRoot, encoding: "utf8" });
+    for (const flag of help.match(/--[a-z-]+/g) ?? []) {
+      if (flag === "--help") continue;
+      expect([flag, readme.includes(flag)]).toEqual([flag, true]);
+    }
   });
 
   test("keeps the release changelog current and historically ordered", () => {
     const changelog = read("CHANGELOG.md");
 
-    expect(changelog.startsWith("# Changelog\n\n## [3.0.0] - 2026-09-10")).toBe(true);
+    expect(changelog.startsWith("# Changelog\n\n## [3.1.0] - 2026-12-21")).toBe(true);
+    expect(changelog.indexOf("## [3.1.0]")).toBeLessThan(changelog.indexOf("## [3.0.0] - 2026-09-10"));
     expect(changelog.indexOf("## [3.0.0]")).toBeLessThan(changelog.indexOf("## [2.2.2]"));
+    expect(changelog).toMatch(/never published to npm/);
   });
 
   test("declares the breaking changes that make this release major", () => {
     // Content guards must read the current entry. Matching the whole file lets a removed
     // behavior keep passing forever on the historical entry that introduced it.
-    const current = read("CHANGELOG.md").split("## [2.3.1]")[0];
+    const entries = read("CHANGELOG.md").split("## [3.0.0]");
+    const current = entries[0];
+    const previous = entries[1].split("## [2.3.1]")[0];
 
     expect(current).toMatch(/\*\*Breaking\.\*\*/);
     expect(current).toMatch(/TICKET_ANALYZER_ENV_FILE/);
     expect(current).toMatch(/--configure-clients/);
     expect(current).toMatch(/ticket-analyzer-mcp install/);
-    expect(current).toMatch(/ERR_MODULE_NOT_FOUND/);
     expect(current).toMatch(/dry-run/i);
+    expect(previous).toMatch(/ERR_MODULE_NOT_FOUND/);
   });
 
   test("aligns the active Codex adapter snapshots without changing their contract", () => {
     for (const doc of ["integrations/codex/AGENTS.md", "integrations/codex/AGENTS.template.md"]) {
       const contents = read(doc);
-      expect(contents).toContain("3.0.0");
+      expect(contents).toContain("3.1.0");
       expect(contents).not.toContain("2.2.2");
     }
-    expect(read("AGENTS.md")).toContain("Instruction contract version: 3.0.0");
+    expect(read("AGENTS.md")).toContain("Instruction contract version: 3.1.0");
   });
 });

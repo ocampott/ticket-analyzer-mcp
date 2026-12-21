@@ -4,7 +4,7 @@ description: "Trigger: /ticket-analyzer:setup. Guide the one-time machine instal
 license: "NOASSERTION"
 metadata:
   author: "ocampott"
-  version: "3.0.0"
+  version: "3.1.0"
 disable-model-invocation: true
 user-invocable: true
 ---
@@ -22,7 +22,7 @@ Guide the one-time machine-wide registration (`install`) and the per-project cre
 ## Decision Gates
 
 - Local checkout requested: do not install from npm or use a global CLI. Set `PM_MCP` to the absolute checkout path. Build there with `npm ci --ignore-scripts` and `npm run build`. Then show `node "$PM_MCP/bin/pm-mcp.js" install` once per machine, and from the consumer root `node "$PM_MCP/bin/pm-mcp.js" setup --providers trello` once per project. Substitute `jira` or `azure` as needed. One provider is sufficient. Add `--clients claude` or `--clients codex` to `install` to limit it.
-- Published distribution only: version 3.0.0 is not on npm yet (2.3.1 is the latest published and predates this flow). When a version with this flow is published: `npm install --global ticket-analyzer-mcp@3.0.0`, `ticket-analyzer-mcp install`, then `ticket-analyzer-mcp setup` in each project. Update with `npm update --global ticket-analyzer-mcp`; there is no CLI update subcommand. Use `ticket-analyzer-mcp install --dry-run` or `ticket-analyzer-mcp setup --dry-run --providers trello` for a read-only preview.
+- Published distribution: `npm install --global ticket-analyzer-mcp`, `ticket-analyzer-mcp install`, then `ticket-analyzer-mcp setup` in each project. Update with `npm update --global ticket-analyzer-mcp`; there is no CLI update subcommand. Use `ticket-analyzer-mcp install --dry-run` or `ticket-analyzer-mcp setup --dry-run --providers trello` for a read-only preview.
 - Existing different registration: `install` refuses and prints the client's own removal command. Stop and explain; never remove, replace or adopt it implicitly. Removed flags (`--clients`, `--local`, `--configure-clients` on `setup`) now belong to `install`.
 
 ## Execution Steps

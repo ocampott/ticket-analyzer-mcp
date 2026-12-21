@@ -24,7 +24,7 @@ describe("ticket-analyzer CLI", () => {
     const output = [];
     await runCli(["--help"], { stdout: { write: (text) => output.push(text) } });
     const text = output.join(" ");
-    expect(text).toContain("ticket-analyzer-mcp 3.0.0");
+    expect(text).toContain("ticket-analyzer-mcp 3.1.0");
     expect(text).toContain("ticket-analyzer-mcp setup");
     expect(text).toContain("ticket-analyzer-mcp install");
     expect(text).toMatch(/--providers a,b.*trello, jira, azure/i);

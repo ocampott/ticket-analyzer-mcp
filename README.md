@@ -6,180 +6,204 @@ Client-neutral MCP server for reading, searching, and analyzing Trello, Jira, an
 
 ## Español
 
-### Dos pasos: `install` una vez por máquina, `setup` una vez por proyecto
+`ticket-analyzer-mcp` es un servidor MCP que permite a un agente de IA leer, buscar, analizar y comentar tickets de **Trello**, **Jira** y **Azure DevOps**. Funciona con **Claude Code** y **Codex** (registro automático con `install`) y con **Pi** (instalación manual).
 
-1. **`ticket-analyzer-mcp install`** registra el servidor una sola vez en tu usuario (Claude Code y/o Codex), sin ninguna ruta de proyecto ni credencial. Después funciona en cualquier proyecto.
-2. **`ticket-analyzer-mcp setup`** guarda las credenciales del proveedor en el `.env` ignorado de cada proyecto. No registra ningún cliente.
+### Requisitos
 
-El servidor busca el `.env` subiendo desde el directorio actual hasta la raíz del proyecto (el ancestro más cercano con `.git`, también en worktrees, o si no con `package.json`), así que funciona aunque el agente se inicie en una subcarpeta. `TICKET_ANALYZER_ENV_FILE` sigue permitiendo señalar otro archivo.
+- Node.js 18 o superior y npm.
+- Un cliente MCP: Claude Code o Codex en el `PATH` (Pi es manual).
+- Git, para que `setup` pueda verificar que `.env` no se versiona.
 
-El plugin de Claude Code (instalación desde el marketplace o `claude --plugin-dir <checkout>`) ya incluye el servidor: para Claude, `install` y el plugin son alternativas, no se combinan. Si se usa el plugin, solo hace falta `setup` en cada proyecto.
+### Inicio rápido
 
-### Desde el código local
+| # | Comando | Cuándo |
+|---|---------|--------|
+| 1 | `npm install --global ticket-analyzer-mcp` | una vez por máquina |
+| 2 | `ticket-analyzer-mcp install` | una vez por máquina |
+| 3 | `ticket-analyzer-mcp setup` | una vez por proyecto, dentro del proyecto |
 
-Requisitos: Git, Node.js, npm y, para registrar clientes, Claude Code o Codex en el `PATH`. La versión 3.0.0 todavía no está publicada en npm (la última publicada es la 2.3.1, que no tiene este flujo): por ahora se usa el checkout.
+1. **Instalar el paquete.**
+2. **Registrar el servidor** en tus clientes. Imprime los comandos exactos, pide una confirmación y no guarda ninguna credencial.
+3. **Guardar las credenciales** del proveedor en el `.env` del proyecto. Pide los valores en prompts enmascarados, muestra un plan sin secretos y pide una confirmación.
 
-```bash
-cd /path/to/pm-mcp
-PM_MCP="$(pwd -P)"
-npm ci --ignore-scripts
-npm run build
-node "$PM_MCP/bin/pm-mcp.js" install            # una vez por máquina
+Después, **reiniciar el cliente** (Claude Code o Codex) y verificar:
 
-cd /path/to/consumer-project
-node "$PM_MCP/bin/pm-mcp.js" setup --providers trello   # una vez por proyecto
-node "$PM_MCP/bin/pm-mcp.js" status
-claude
-```
+| Comprobación | Comando |
+|--------------|---------|
+| Configuración local (sin red) | `ticket-analyzer-mcp status` |
+| Conexión real con los proveedores | `ticket-analyzer-mcp doctor` |
+| Que el cliente ve el servidor | `claude mcp list` / `codex mcp list`, o `/mcp` dentro de Claude Code |
 
-Un solo proveedor es suficiente: sustituir `trello` por `jira` o `azure` si corresponde. Introducir las credenciales solo en las preguntas enmascaradas; Enter conserva un valor guardado. El registro apunta al Node que ejecutó `install` y a `dist/index.js` del checkout: después de cambios, volver a compilar y reiniciar el cliente; si cambia la versión de Node o la ubicación del checkout, quitar el registro con el comando que `install` imprime y volver a ejecutarlo. No publicar `.env`.
+### Credenciales
 
-### Instalación central (solo para versiones publicadas)
+| Proveedor | Qué pide | Dónde obtenerlo | Permiso mínimo |
+|-----------|----------|-----------------|----------------|
+| Trello | `TRELLO_API_KEY`, `TRELLO_TOKEN` | <https://trello.com/app-key> | Lectura; escritura solo para comentar |
+| Jira | `JIRA_HOST`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Host como `empresa.atlassian.net` (se acepta con `https://`); token en la configuración de seguridad de tu cuenta Atlassian | Acceso de lectura; escritura solo para comentar |
+| Azure DevOps | `AZURE_DEVOPS_ORG`, `AZURE_DEVOPS_PROJECT`, `AZURE_DEVOPS_PAT` | PAT en Azure DevOps, *User settings > Personal access tokens* | `Work Items: Read`; `Work Items: Read & Write` solo para comentar |
 
-Cuando haya una versión publicada con este flujo, se instala una sola vez para toda la máquina:
+En Azure DevOps, organización y proyecto son **nombres**, no URLs (`miorg`, no `https://dev.azure.com/miorg`). Solo se admite `dev.azure.com`. Un solo proveedor es suficiente.
 
-```bash
-npm install --global ticket-analyzer-mcp@3.0.0
-ticket-analyzer-mcp install
-```
+### Qué se puede hacer
 
-Desde cada proyecto que debe conservar credenciales:
+El agente usa estas herramientas; basta con pedirlo en lenguaje natural ("analizá el ticket 1646").
 
-```bash
-ticket-analyzer-mcp setup
-ticket-analyzer-mcp status
-ticket-analyzer-mcp doctor
-ticket-analyzer-mcp
-```
+| Proveedor | Herramientas |
+|-----------|--------------|
+| Trello | `get_trello_card` (tarjeta completa), `list_trello_cards` (por tablero o búsqueda), `add_trello_comment` |
+| Jira | `get_jira_issue` (por clave, ej. `PROJ-123`), `search_jira_issues` (JQL), `add_jira_comment` |
+| Azure DevOps | `get_azure_work_item` (ticket y todos sus hijos), `search_azure_work_items` (WIQL), `add_azure_comment` |
+| Cualquiera | `analyze_ticket` (evidencia del ticket, no un plan), `get_status` (qué proveedores están configurados y conectados) |
 
-Para actualizar la versión central:
+Las imágenes y los adjuntos de texto son opcionales (`include_images` e `include_text_attachments`, ambos en `false` por defecto). Cada consulta admite hasta 20 archivos y 10 MiB en total. Los comentarios solo se publican si se piden.
 
-```bash
-npm update --global ticket-analyzer-mcp
-```
+### Comandos
 
-Para fijar otra versión central, reinstalarla con una versión exacta, por ejemplo `npm install --global ticket-analyzer-mcp@3.0.0`, y volver a ejecutar `install` si la ruta cambió.
+| Comando | Qué hace |
+|---------|----------|
+| `ticket-analyzer-mcp` | Inicia el servidor MCP por stdio (lo ejecuta el cliente) |
+| `ticket-analyzer-mcp install` | Registra el servidor una vez por máquina (Claude Code, Codex) |
+| `install --clients a,b` | Limita a estos clientes (`claude`, `codex`); por defecto, todos los que estén en el `PATH` |
+| `install --dry-run` | Imprime los comandos sin ejecutar nada |
+| `ticket-analyzer-mcp setup` | Guarda las credenciales en el `.env` de este proyecto (una vez por proyecto) |
+| `setup --providers a,b` | Elige proveedores de antemano (`trello`, `jira`, `azure`) |
+| `setup --dry-run` | Muestra el plan sin secretos y no escribe nada; requiere `--providers` |
+| `ticket-analyzer-mcp doctor` | Diagnostica Node, `.env`, proveedores y conexión |
+| `ticket-analyzer-mcp status` | Revisa la configuración local, sin llamadas de red |
+| `ticket-analyzer-mcp --help` | Muestra la ayuda |
 
-- Sin `--global`: versión aislada por proyecto.
-- Con `--global`: una versión central para toda la máquina.
+`setup` ya no acepta `--clients`, `--local` ni `--configure-clients`: el registro de clientes es de `install`.
 
-### Cómo funciona `install`
+### Cómo encuentra las credenciales
 
-```bash
-ticket-analyzer-mcp install
-ticket-analyzer-mcp install --clients claude,codex --dry-run
-```
+- El servidor usa el `.env` de la **raíz del proyecto**, que busca subiendo desde el directorio actual (el ancestro más cercano con `.git`, también en worktrees, o si no con `package.json`). Funciona aunque el cliente se abra en una subcarpeta.
+- Las variables de entorno reales tienen precedencia sobre el `.env`.
+- `TICKET_ANALYZER_ENV_FILE` permite señalar otro archivo.
+- `.env` debe estar ignorado por Git: `setup` lo agrega a `.gitignore`, lo verifica y se niega si el archivo está versionado.
 
-Usa la propia CLI de cada cliente: `claude mcp add --scope user ticket-analyzer -- <node> <dist/index.js>` y `codex mcp add ticket-analyzer -- <node> <dist/index.js>`. Sin `--clients` se toma cada cliente que esté en el `PATH`; el que falta se informa y se omite. Pi se instala a mano (ver [Pi](docs/pi-install.md)).
+### Problemas frecuentes
 
-Antes de agregar, consulta si `ticket-analyzer` ya existe. Si es el mismo comando, informa "already registered" y no cambia nada. Si es distinto, se niega, no cambia nada e imprime el comando de eliminación del cliente: nunca reemplaza ni elimina un registro. Imprime los comandos exactos y pide **una sola confirmación**; sin TTY se niega. `--dry-run` imprime el plan sin consultar, preguntar ni ejecutar procesos. Los comandos se ejecutan con un entorno limitado, sin credenciales y sin `--env`. En Windows, `shell: false` no puede usar shims `.cmd` ni `.bat`.
+| Síntoma | Causa y solución |
+|---------|------------------|
+| `install`: "a different ticket-analyzer registration exists" | Ya hay un `ticket-analyzer` registrado con otro comando (por ejemplo, de una versión anterior que registraba por proyecto). `install` nunca lo reemplaza. Quitarlo con el comando que imprime (`claude mcp remove ticket-analyzer -s <alcance>` o `codex mcp remove ticket-analyzer`) y volver a ejecutar `install`. |
+| Las herramientas responden "credentials not configured" | Falta el `.env` del proyecto o está incompleto. Ejecutar `ticket-analyzer-mcp setup` en la raíz del proyecto, revisar con `status` y reiniciar el cliente. |
+| `command not found` o el servidor no arranca tras cambiar de versión de Node | El registro guarda la ruta absoluta del Node que ejecutó `install`. Quitar el registro y volver a ejecutar `install` con el Node actual. |
+| El cliente no muestra el servidor | Reiniciar el cliente. Si sigue sin aparecer, `claude mcp list` / `codex mcp list` y volver a ejecutar `install`. |
+| `install`: "No supported client ... found on PATH" | Instalar Claude Code o Codex, o usar el plugin de Claude o Pi (ver abajo). |
+| `setup` se niega a escribir | `.env` está versionado o no se puede ignorar. Quitarlo del índice (`git rm --cached .env`), rotar las credenciales expuestas y repetir. |
 
-### Cómo funciona `setup`
+### Otras formas de ejecutarlo
 
-`setup` solo trata credenciales. Pregunta los proveedores y sus valores (enmascarados), muestra un plan completo sin secretos y pide **una sola confirmación para todo el plan**. Antes de guardar, protege `.env` y su archivo temporal en `.gitignore`; en Git verifica que no estén versionados y que las reglas sean efectivas, y se niega si `.env` está versionado. Conserva las claves ajenas del `.env`. Al terminar indica ejecutar `install` una vez por máquina (o usar el plugin).
+- **Plugin de Claude Code.** Alternativa a `install` para Claude: `claude plugin marketplace add ocampott/ticket-analyzer-mcp` y `claude plugin install ticket-analyzer@ticket-analyzer-mcp`. **No combinar** con `install` para Claude: el servidor quedaría duplicado. Igual hace falta `setup` en cada proyecto.
+- **Pi.** Instalación manual, ver [docs/pi-install.md](docs/pi-install.md).
+- **Desde el código (desarrollo).** `npm install`, `npm run build`, `npm link`; luego los mismos comandos de arriba. El registro apunta al `dist/index.js` de ese checkout: recompilar y reiniciar el cliente tras cada cambio.
 
-Las imágenes y los adjuntos de texto son opcionales (`include_images` e `include_text_attachments`, ambos en `false` por defecto). Cada consulta admite hasta 20 archivos y 10 MiB en total, incluidos los elementos secundarios de Azure. Jira devuelve los comentarios más recientes y avisa cuando faltan páginas. El filtrado de texto oculta credenciales conocidas y patrones comunes, pero no inspecciona el contenido visual de las imágenes.
+### Actualizar y quitar
 
-```bash
-ticket-analyzer-mcp setup
-ticket-analyzer-mcp setup --dry-run --providers trello,jira
-```
+- Actualizar: `npm update --global ticket-analyzer-mcp` y reiniciar el cliente. Si cambió la ruta de instalación o de Node, quitar el registro y volver a ejecutar `install`.
+- Quitar el registro: `claude mcp remove ticket-analyzer -s user` y/o `codex mcp remove ticket-analyzer`.
+- Quitar el paquete: `npm uninstall --global ticket-analyzer-mcp`. Cada proyecto conserva su `.env`; borrarlo a mano si ya no se usa.
 
-`--dry-run` muestra el mismo plan y no escribe nada ni ejecuta ningún proceso hijo; solo requiere `--providers` (`trello`, `jira`, `azure`, separados por coma, que también sirve para saltear esa pregunta en una corrida normal). Las opciones `--clients`, `--local` y `--configure-clients` ya no existen: el registro de clientes se movió a `install`. Si una etapa falla, el comando corta ahí y **no revierte nada automáticamente**: el reporte dice qué se aplicó y qué no.
-
-### Configuración manual
-
-Si un cliente no está en el `PATH`, `install` lo informa y lo omite; la guía detallada de cada uno está en [Claude Code y flujo de agentes](docs/agent-workflow.md), [Codex](docs/codex-install.md) y [Pi](docs/pi-install.md). `install` nunca reemplaza un registro existente.
-
-### Credenciales y flujo seguro
-
-Guardá las credenciales en `.env` (ver [`.env.example`](.env.example)): Trello usa `TRELLO_API_KEY` y `TRELLO_TOKEN`; Jira, `JIRA_HOST`, `JIRA_EMAIL` y `JIRA_API_TOKEN`; Azure DevOps, `AZURE_DEVOPS_ORG`, `AZURE_DEVOPS_PROJECT` y `AZURE_DEVOPS_PAT`. Las variables de entorno reales tienen precedencia. Nunca pongas secretos en la configuración del cliente, el historial o el transcript.
-
-Flujo recomendado: **analizá** el ticket y la evidencia → **pedí un plan** → **confirmá explícitamente** antes de implementar o comentar.
+Guías detalladas: [flujo de agentes](docs/agent-workflow.md), [Codex](docs/codex-install.md), [Pi](docs/pi-install.md).
 
 ## English
 
-### Two steps: `install` once per machine, `setup` once per project
+`ticket-analyzer-mcp` is an MCP server that lets an AI agent read, search, analyze and comment on **Trello**, **Jira** and **Azure DevOps** tickets. It works with **Claude Code** and **Codex** (registered automatically by `install`) and with **Pi** (manual install).
 
-1. **`ticket-analyzer-mcp install`** registers the server once for your user (Claude Code and/or Codex), with no project path and no credential. It then works in any project.
-2. **`ticket-analyzer-mcp setup`** stores the provider credentials in each project's ignored `.env`. It registers no client.
+### Requirements
 
-The server finds the `.env` by walking up from the current directory to the project root (the nearest ancestor with `.git`, including in worktrees, otherwise with `package.json`), so it works even when the agent starts in a subfolder. `TICKET_ANALYZER_ENV_FILE` can still point to another file.
+- Node.js 18 or newer and npm.
+- An MCP client: Claude Code or Codex on `PATH` (Pi is manual).
+- Git, so `setup` can verify `.env` is not tracked.
 
-The Claude Code plugin (marketplace install or `claude --plugin-dir <checkout>`) already provides the server: for Claude, `install` and the plugin are alternatives, not a combination. With the plugin, only `setup` is needed in each project.
+### Quick start
 
-### From a local checkout
+| # | Command | When |
+|---|---------|------|
+| 1 | `npm install --global ticket-analyzer-mcp` | once per machine |
+| 2 | `ticket-analyzer-mcp install` | once per machine |
+| 3 | `ticket-analyzer-mcp setup` | once per project, inside the project |
 
-Requirements: Git, Node.js, npm and, to register clients, Claude Code or Codex on `PATH`. Version 3.0.0 is not published on npm yet (the latest published version is 2.3.1, which predates this flow), so use the checkout for now.
+1. **Install the package.**
+2. **Register the server** with your clients. It prints the exact commands, asks one confirmation and stores no credential.
+3. **Store the provider credentials** in the project's `.env`. It asks for the values in masked prompts, shows a secret-free plan and asks one confirmation.
 
-```bash
-cd /path/to/pm-mcp
-PM_MCP="$(pwd -P)"
-npm ci --ignore-scripts
-npm run build
-node "$PM_MCP/bin/pm-mcp.js" install            # once per machine
+Then **restart the client** (Claude Code or Codex) and verify:
 
-cd /path/to/consumer-project
-node "$PM_MCP/bin/pm-mcp.js" setup --providers trello   # once per project
-node "$PM_MCP/bin/pm-mcp.js" status
-claude
-```
+| Check | Command |
+|-------|---------|
+| Local configuration (no network) | `ticket-analyzer-mcp status` |
+| Real connection to the providers | `ticket-analyzer-mcp doctor` |
+| The client sees the server | `claude mcp list` / `codex mcp list`, or `/mcp` inside Claude Code |
 
-One provider is enough: replace `trello` with `jira` or `azure` if appropriate. Enter credentials only in the masked prompts; Enter keeps a stored value. The registration binds the Node executable that ran `install` and the checkout's `dist/index.js`: rebuild and restart the client after code changes; if the Node version or the checkout location changes, remove the registration with the command `install` prints and run it again. Keep `.env` out of Git. For an isolated POSIX smoke test with the real Claude binary and synthetic credentials, run `python3 scripts/test-claude-setup.py` from a built checkout.
+### Credentials
 
-### Central installation (published versions only)
+| Provider | Asks for | Where to get it | Minimum permission |
+|----------|----------|-----------------|--------------------|
+| Trello | `TRELLO_API_KEY`, `TRELLO_TOKEN` | <https://trello.com/app-key> | Read; write only to comment |
+| Jira | `JIRA_HOST`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Host like `company.atlassian.net` (`https://` is accepted); token in your Atlassian account security settings | Read access; write only to comment |
+| Azure DevOps | `AZURE_DEVOPS_ORG`, `AZURE_DEVOPS_PROJECT`, `AZURE_DEVOPS_PAT` | PAT in Azure DevOps, *User settings > Personal access tokens* | `Work Items: Read`; `Work Items: Read & Write` only to comment |
 
-Once a version with this flow is published, install it once for the whole machine:
+In Azure DevOps, organization and project are **names**, not URLs (`myorg`, not `https://dev.azure.com/myorg`). Only `dev.azure.com` is supported. One provider is enough.
 
-```bash
-npm install --global ticket-analyzer-mcp@3.0.0
-ticket-analyzer-mcp install
-```
+### What you can do
 
-Then, from each project that owns credentials:
+The agent uses these tools; just ask in natural language ("analyze ticket 1646").
 
-```bash
-ticket-analyzer-mcp setup
-ticket-analyzer-mcp status
-ticket-analyzer-mcp doctor
-ticket-analyzer-mcp
-```
+| Provider | Tools |
+|----------|-------|
+| Trello | `get_trello_card` (full card), `list_trello_cards` (by board or search), `add_trello_comment` |
+| Jira | `get_jira_issue` (by key, e.g. `PROJ-123`), `search_jira_issues` (JQL), `add_jira_comment` |
+| Azure DevOps | `get_azure_work_item` (the ticket and all its children), `search_azure_work_items` (WIQL), `add_azure_comment` |
+| Any | `analyze_ticket` (ticket evidence, not a plan), `get_status` (which providers are configured and connected) |
 
-Update the central version with:
+Images and text attachments are opt-in (`include_images` and `include_text_attachments`, both `false` by default). Each request allows up to 20 files and 10 MiB total. Comments are only posted when requested.
 
-```bash
-npm update --global ticket-analyzer-mcp
-```
+### Commands
 
-For a central version pin, install the exact version again, such as `npm install --global ticket-analyzer-mcp@3.0.0`, and rerun `install` if the path changed. The project-local alternative is `npm install ticket-analyzer-mcp@3.0.0`; it affects only that project.
+| Command | What it does |
+|---------|--------------|
+| `ticket-analyzer-mcp` | Starts the MCP server over stdio (run by the client) |
+| `ticket-analyzer-mcp install` | Registers the server once per machine (Claude Code, Codex) |
+| `install --clients a,b` | Limit to these clients (`claude`, `codex`); default: every one on `PATH` |
+| `install --dry-run` | Prints the commands without running anything |
+| `ticket-analyzer-mcp setup` | Stores credentials in this project's `.env` (once per project) |
+| `setup --providers a,b` | Select providers up front (`trello`, `jira`, `azure`) |
+| `setup --dry-run` | Shows the secret-free plan and writes nothing; needs `--providers` |
+| `ticket-analyzer-mcp doctor` | Diagnoses Node, `.env`, providers and connection |
+| `ticket-analyzer-mcp status` | Checks local configuration, no network calls |
+| `ticket-analyzer-mcp --help` | Shows help |
 
-- Without --global: version isolated per project.
-- With --global: one central version for the whole machine.
+`setup` no longer accepts `--clients`, `--local` or `--configure-clients`: client registration belongs to `install`.
 
-### How `install` works
+### How it finds credentials
 
-```bash
-ticket-analyzer-mcp install
-ticket-analyzer-mcp install --clients claude,codex --dry-run
-```
+- The server uses the `.env` at the **project root**, found by walking up from the current directory (the nearest ancestor with `.git`, including worktrees, otherwise `package.json`). It works even when the client is opened in a subfolder.
+- Real environment variables win over the `.env`.
+- `TICKET_ANALYZER_ENV_FILE` can point to another file.
+- `.env` must stay git-ignored: `setup` adds it to `.gitignore`, verifies it, and refuses if the file is tracked.
 
-It uses each client's own CLI: `claude mcp add --scope user ticket-analyzer -- <node> <dist/index.js>` and `codex mcp add ticket-analyzer -- <node> <dist/index.js>`. Without `--clients` it takes every client found on `PATH`; a missing one is reported and skipped. Pi stays manual (see [Pi](docs/pi-install.md)).
+### Troubleshooting
 
-Before adding, it checks whether `ticket-analyzer` already exists. The same command is reported as "already registered" and nothing changes. A different one is refused: nothing changes and the client's own removal command is printed, so install never replaces or removes a registration. It prints the exact commands and asks for **one confirmation**; without a TTY it refuses. `--dry-run` prints the plan without probing, prompting or spawning anything. Commands run with a limited environment, no credentials and no `--env`. On Windows, `shell: false` cannot use `.cmd` or `.bat` shims.
+| Symptom | Cause and fix |
+|---------|---------------|
+| `install`: "a different ticket-analyzer registration exists" | A `ticket-analyzer` is already registered with another command (for example from an earlier version that registered per project). `install` never overwrites it. Remove it with the command it prints (`claude mcp remove ticket-analyzer -s <scope>` or `codex mcp remove ticket-analyzer`), then rerun `install`. |
+| Tools answer "credentials not configured" | The project `.env` is missing or incomplete. Run `ticket-analyzer-mcp setup` at the project root, check with `status`, restart the client. |
+| `command not found` or the server fails to start after switching Node versions | The registration stores the absolute path of the Node that ran `install`. Remove the registration and rerun `install` with the current Node. |
+| The client does not show the server | Restart the client. If it still does not appear, check `claude mcp list` / `codex mcp list` and rerun `install`. |
+| `install`: "No supported client ... found on PATH" | Install Claude Code or Codex, or use the Claude plugin or Pi (below). |
+| `setup` refuses to write | `.env` is tracked or cannot be ignored. Untrack it (`git rm --cached .env`), rotate exposed credentials and retry. |
 
-### How `setup` works
+### Other ways to run it
 
-`setup` handles credentials only. It asks for the providers and their values (masked), prints a complete, secret-free plan and asks for **one confirmation covering the whole plan**. Before storing, it protects `.env` and its temporary file in `.gitignore`; in Git it verifies both are untracked and effectively ignored, and refuses when `.env` is tracked. Unrelated `.env` keys are preserved. When done it points to `install` once per machine (or the plugin).
+- **Claude Code plugin.** Alternative to `install` for Claude: `claude plugin marketplace add ocampott/ticket-analyzer-mcp` and `claude plugin install ticket-analyzer@ticket-analyzer-mcp`. **Never combine** it with `install` for Claude, or the server is duplicated. `setup` is still needed in each project.
+- **Pi.** Manual install, see [docs/pi-install.md](docs/pi-install.md).
+- **From a checkout (development).** `npm install`, `npm run build`, `npm link`; then the same commands as above. The registration points to that checkout's `dist/index.js`: rebuild and restart the client after each change.
 
-Images and text attachments are opt-in (`include_images` and `include_text_attachments` both default to `false`). Each request allows up to 20 files and 10 MiB total, including Azure child items. Jira returns the newest comments and flags incomplete results. Text redaction covers configured credentials and common secret patterns; it does not inspect the visual contents of images.
+### Updating and removing
 
-```bash
-ticket-analyzer-mcp setup
-ticket-analyzer-mcp setup --dry-run --providers trello,jira
-```
+- Update: `npm update --global ticket-analyzer-mcp`, then restart the client. If the install path or Node changed, remove the registration and rerun `install`.
+- Remove the registration: `claude mcp remove ticket-analyzer -s user` and/or `codex mcp remove ticket-analyzer`.
+- Remove the package: `npm uninstall --global ticket-analyzer-mcp`. Each project keeps its `.env`; delete it by hand if no longer needed.
 
-`--dry-run` prints the same plan and writes nothing, spawning no child process; it only needs `--providers` (`trello`, `jira`, `azure`, comma-separated, which can also skip that prompt in a normal run). `--clients`, `--local` and `--configure-clients` no longer exist: client registration moved to `install`. If a stage fails, the command stops there and **rolls nothing back automatically**; the report names what was applied and what was not. Keep provider credentials in the project `.env`; `TICKET_ANALYZER_ENV_FILE` may point to another file and real environment variables take precedence.
-
-### Manual recovery
-
-If a client is not on `PATH`, `install` reports it and skips it; the detailed guide for each is in [Claude Code and agent workflow](docs/agent-workflow.md), [Codex](docs/codex-install.md) and [Pi](docs/pi-install.md). `install` never replaces an existing registration.
+Detailed guides: [agent workflow](docs/agent-workflow.md), [Codex](docs/codex-install.md), [Pi](docs/pi-install.md).
