@@ -555,6 +555,8 @@ function attachmentsOf(raw: RawWorkItem): AzureAttachment[] {
     });
 }
 
+const COMMENT_CONCURRENCY = 8;
+
 export async function getAzureWorkItem(
   workItemId: number,
   includeImages = false,
@@ -578,15 +580,6 @@ export async function getAzureWorkItem(
 
   const { nodes, truncated, skipped, inaccessible, nodeCapped } = await collectTree(org, raw, authHeader, maxDepth, maxNodes);
 
-  // Comments live on their own endpoint, so this is one call per node — run them together
-  const commentsById = new Map<number, AzureComment[]>();
-      const commentPaginationById = new Map<number, { complete: boolean; nextCursor: string | null; fetched: number; budget: number }>();
-  await mapWithConcurrency([...nodes.keys()], 3, async (id) => {
-    const result = await fetchAllComments(baseUrl, id, authHeader, maxComments);
-    commentsById.set(id, result.comments);
-    commentPaginationById.set(id, result.pagination);
-  });
-
   const rootRelations = raw.relations ?? [];
   const relatedIds = rootRelations
     .filter((r) => r.rel === "System.LinkTypes.Related")
@@ -606,7 +599,23 @@ export async function getAzureWorkItem(
   const outsideBudget = Math.max(0, maxNodes - nodes.size);
   const outsideToFetch = outsideIds.slice(0, outsideBudget);
   const omittedOutsideIds = new Set(outsideIds.slice(outsideBudget));
-  const outside = await fetchWorkItemsBatch(org, outsideToFetch, authHeader, false);
+
+  // Comments live on their own endpoint, so this is one call per node — run them together,
+  // and alongside the summaries fetch, which does not depend on them.
+  const commentsById = new Map<number, AzureComment[]>();
+  const commentPaginationById = new Map<number, { complete: boolean; nextCursor: string | null; fetched: number; budget: number }>();
+  // Only an explicit 0 skips the request: a missing or odd field must never drop comments.
+  const idsWithComments = [...nodes.entries()]
+    .filter(([, item]) => item.fields?.["System.CommentCount"] !== 0)
+    .map(([id]) => id);
+  const [, outside] = await Promise.all([
+    mapWithConcurrency(idsWithComments, COMMENT_CONCURRENCY, async (id) => {
+      const result = await fetchAllComments(baseUrl, id, authHeader, maxComments);
+      commentsById.set(id, result.comments);
+      commentPaginationById.set(id, result.pagination);
+    }),
+    fetchWorkItemsBatch(org, outsideToFetch, authHeader, false),
+  ]);
 
   const summarize = (id: number): AzureLink => {
     if (omittedOutsideIds.has(id)) return { id, title: `(work item ${id} omitido por max_nodes)`, type: "" };
