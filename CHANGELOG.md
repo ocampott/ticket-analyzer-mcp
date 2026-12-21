@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.2.1] - 2026-12-21
+
+### Changed
+
+- The README ends each language with a "What's new" section that explains what changed in each release, and a release test requires the current version to be listed there. No code changes.
+
 ## [3.2.0] - 2026-12-21
 
 ### Added
