@@ -23,6 +23,8 @@ Update that central CLI version with:
 npm update --global ticket-analyzer-mcp
 ```
 
+For a clean removal and reinstall of the latest version, run `ticket-analyzer-mcp update` (project `.env` files are not touched).
+
 For a central version pin, install an exact version such as `npm install --global ticket-analyzer-mcp@3.1.1`. The alternative `npm install ticket-analyzer-mcp@3.1.1` is isolated to one project and is not the recommended central policy.
 
 Setup writes credentials to the project-local `.env`; it does not modify Pi settings, execute client commands, or print secrets. The server loads `TICKET_ANALYZER_ENV_FILE` when set, otherwise the project-root `.env` (found by walking up from the current directory to the nearest `.git` or `package.json`); real environment variables take precedence.

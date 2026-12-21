@@ -6,8 +6,9 @@ import process from "node:process";
 import { checkbox, confirm, input as inquirerInput, password } from "@inquirer/prompts";
 import dotenv from "dotenv";
 import { resolveProjectRoot, setupCommand as runSetupManager } from "./setup-manager.js";
-import { PROVIDER_ENV_VARS } from "./setup-files.js";
+import { PROVIDER_ENV_VARS, PROVIDER_SECRET_KEYS, isSecretKey } from "./setup-files.js";
 import { installCommand, parseInstallArgs } from "./install.js";
+import { parseUpdateArgs, updateCommand } from "./update.js";
 
 const VERSION = "3.1.1";
 const ENV_FILE_VARIABLE = "TICKET_ANALYZER_ENV_FILE";
@@ -100,8 +101,6 @@ const CLIENT_ENV_KEYS = new Set([
   "LC_ALL",
   "TERM",
 ]);
-const SECRET_KEY_PATTERN = /token|secret|password|api[_-]?key|(?:^|[_-])pat$/i;
-const PROVIDER_SECRET_KEYS = new Set(Object.values(PROVIDERS).flat());
 
 export function deriveClientEnvironment(sourceEnv = process.env) {
   const safeEnv = {};
@@ -109,8 +108,7 @@ export function deriveClientEnvironment(sourceEnv = process.env) {
     if (
       CLIENT_ENV_KEYS.has(key) &&
       key !== ENV_FILE_VARIABLE &&
-      !PROVIDER_SECRET_KEYS.has(key) &&
-      !SECRET_KEY_PATTERN.test(key) &&
+      !isSecretKey(key) &&
       typeof value === "string"
     ) {
       safeEnv[key] = value;
@@ -162,7 +160,8 @@ export function runCommand(file, args, options = {}) {
   const timeoutMs = options.timeoutMs ?? 60_000;
   const secretValues = options.secretValues ?? [];
   const spawnProcess = options.spawnProcess ?? spawn;
-  const safeEnv = deriveClientEnvironment(options.clientEnv ?? options.env ?? process.env);
+  // `passthroughEnv` is for callers that already stripped secrets and need the rest (npm_config_*, proxies).
+  const safeEnv = options.passthroughEnv ? { ...options.env } : deriveClientEnvironment(options.clientEnv ?? options.env ?? process.env);
   return new Promise((resolve, reject) => {
     let child;
     let settled = false;
@@ -353,6 +352,9 @@ function helpText() {
     "  ticket-analyzer-mcp install      Register the server once per machine (Claude Code, Codex)",
     "      --clients a,b                 Limit to these clients (claude, codex); default: every one on PATH",
     "      --dry-run                     Print the commands without running anything",
+    "  ticket-analyzer-mcp update       Remove the installed tool and reinstall the latest version (project .env files are not touched)",
+    "      --clients a,b                 Limit client re-registration to these clients (claude, codex)",
+    "      --dry-run                     Print the plan without running anything",
     "  ticket-analyzer-mcp setup        Store provider credentials in this project's .env (once per project)",
     "      --providers a,b               Select providers up front (trello, jira, azure)",
     "      --dry-run                     Show the redacted plan without mutations; needs --providers",
@@ -406,6 +408,26 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
       });
     } catch (error) {
       if (error instanceof Error && /^Invalid install argument:/i.test(error.message)) {
+        writeOutput(stderr, `${error.message}. Run with --help for usage.`);
+        return 1;
+      }
+      throw error;
+    }
+  }
+  if (command === "update") {
+    try {
+      const updateArgs = parseUpdateArgs(commandArgs);
+      const stdin = options.stdin ?? process.stdin;
+      return await updateCommand({
+        ...options,
+        ...updateArgs,
+        installedVersion: VERSION,
+        promptAdapter: options.promptAdapter ?? (stdin.isTTY ? createPromptAdapter(stdin, stdout) : undefined),
+        resolveExecutable: options.resolveExecutable ?? resolveExecutable,
+        runCommand: options.runCommand ?? runCommand,
+      });
+    } catch (error) {
+      if (error instanceof Error && /^Invalid update argument:/i.test(error.message)) {
         writeOutput(stderr, `${error.message}. Run with --help for usage.`);
         return 1;
       }

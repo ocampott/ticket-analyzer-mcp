@@ -38,6 +38,7 @@
     "bin/pm-mcp.js",
     "bin/cli.js",
     "bin/install.js",
+    "bin/update.js",
     "bin/setup-manager.js",
     "bin/setup-files.js",
     "extensions/ticket-analyzer.js",

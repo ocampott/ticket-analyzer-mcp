@@ -196,7 +196,7 @@ describe("3.1.1 release metadata and guidance", () => {
     expect(codexAdapter).toContain("codex mcp add ticket-analyzer -- <node>");
     expect(piDocs).toContain("pi update npm:ticket-analyzer-mcp");
     expect(setupSkill).toContain("npm install --global ticket-analyzer-mcp");
-    expect(readme).not.toMatch(/ticket-analyzer-mcp\s+update\b/);
+    expect(readme).toMatch(/ticket-analyzer-mcp\s+update\b/);
   });
 
   test("documents npm as the install path with no leftover not-published caveat", () => {

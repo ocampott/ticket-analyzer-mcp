@@ -24,7 +24,7 @@ ticket-analyzer-mcp install
 ticket-analyzer-mcp setup
 ```
 
-Setup writes selected credentials to the ignored project-local `.env`, preserves unrelated keys, and never prints secrets. Users update the central version with `npm update --global ticket-analyzer-mcp`; reinstall an exact global version to pin it. The alternative `npm install ticket-analyzer-mcp@3.1.1` is isolated to one project.
+Setup writes selected credentials to the ignored project-local `.env`, preserves unrelated keys, and never prints secrets. Users update the central version with `npm update --global ticket-analyzer-mcp` (or `ticket-analyzer-mcp update` for a clean removal and reinstall that leaves project `.env` files alone); reinstall an exact global version to pin it. The alternative `npm install ticket-analyzer-mcp@3.1.1` is isolated to one project.
 
 Setup prints a complete, secret-free plan and asks for one confirmation covering the whole plan, protects the project `.env` before writing it, and stops without rollback if a stage fails.
 

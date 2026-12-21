@@ -7,6 +7,9 @@ export const PROVIDER_ENV_VARS = Object.freeze({
   jira: ["JIRA_HOST", "JIRA_EMAIL", "JIRA_API_TOKEN"],
   azure: ["AZURE_DEVOPS_ORG", "AZURE_DEVOPS_PROJECT", "AZURE_DEVOPS_PAT"],
 });
+export const SECRET_KEY_PATTERN = /token|secret|password|api[_-]?key|(?:^|[_-])pat$/i;
+export const PROVIDER_SECRET_KEYS = new Set(Object.values(PROVIDER_ENV_VARS).flat());
+export const isSecretKey = (key) => PROVIDER_SECRET_KEYS.has(key) || SECRET_KEY_PATTERN.test(key);
 export const ENV_PRECEDENCE_WARNING =
   "An inherited process environment variable overrides .env and is outside this manager; deleting this file value does not prove the provider inactive.";
 

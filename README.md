@@ -65,6 +65,7 @@ Las imágenes y los adjuntos de texto son opcionales (`include_images` e `includ
 | `ticket-analyzer-mcp install` | Registra el servidor una vez por máquina (Claude Code, Codex) |
 | `install --clients a,b` | Limita a estos clientes (`claude`, `codex`); por defecto, todos los que estén en el `PATH` |
 | `install --dry-run` | Imprime los comandos sin ejecutar nada |
+| `ticket-analyzer-mcp update` | Elimina la instalación y reinstala la última versión; no toca las credenciales de los proyectos |
 | `ticket-analyzer-mcp setup` | Guarda las credenciales en el `.env` de este proyecto (una vez por proyecto) |
 | `setup --providers a,b` | Elige proveedores de antemano (`trello`, `jira`, `azure`) |
 | `setup --dry-run` | Muestra el plan sin secretos y no escribe nada; requiere `--providers` |
@@ -135,6 +136,7 @@ Images and text attachments are opt-in (`include_images` and `include_text_attac
 | `ticket-analyzer-mcp install` | Registers the server once per machine (Claude Code, Codex) |
 | `install --clients a,b` | Limit to these clients (`claude`, `codex`); default: every one on `PATH` |
 | `install --dry-run` | Prints the commands without running anything |
+| `ticket-analyzer-mcp update` | Removes the installation and reinstalls the latest version; project credentials are left alone |
 | `ticket-analyzer-mcp setup` | Stores credentials in this project's `.env` (once per project) |
 | `setup --providers a,b` | Select providers up front (`trello`, `jira`, `azure`) |
 | `setup --dry-run` | Shows the secret-free plan and writes nothing; needs `--providers` |
