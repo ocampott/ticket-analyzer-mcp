@@ -5,10 +5,11 @@ import path from "node:path";
 import process from "node:process";
 import { checkbox, confirm, input as inquirerInput, password } from "@inquirer/prompts";
 import dotenv from "dotenv";
-import { CLIENT_EXECUTION_ORDER, setupCommand as runSetupManager } from "./setup-manager.js";
+import { resolveProjectRoot, setupCommand as runSetupManager } from "./setup-manager.js";
 import { PROVIDER_ENV_VARS } from "./setup-files.js";
+import { installCommand, parseInstallArgs } from "./install.js";
 
-const VERSION = "3.0.0";
+const VERSION = "3.1.0";
 const ENV_FILE_VARIABLE = "TICKET_ANALYZER_ENV_FILE";
 const PROVIDERS = {
   trello: ["TRELLO_API_KEY", "TRELLO_TOKEN"],
@@ -48,52 +49,43 @@ const PROVIDER_CHOICES = [
       { name: "Jira — issues", value: "jira" },
       { name: "Azure DevOps — work items", value: "azure" },
     ];
-const CLIENT_CHOICES = [
-  { name: "Claude Code", value: "claude" },
-  { name: "OpenAI Codex", value: "codex" },
-  { name: "Pi", value: "pi" },
-];
-const SETUP_SELECTION_FLAGS = Object.freeze({
-  "--providers": { key: "providers", allowed: Object.keys(PROVIDER_ENV_VARS) },
-  "--clients": { key: "clients", allowed: [...CLIENT_EXECUTION_ORDER] },
-});
+const MOVED_FLAGS = new Set(["--clients", "--local", "--configure-clients"]);
 
 export function parseSetupArgs(args) {
+  let providers;
+  let dryRun = false;
   const seen = new Set();
-  const selections = {};
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     const separator = arg.indexOf("=");
     const name = separator === -1 ? arg : arg.slice(0, separator);
-    const flag = SETUP_SELECTION_FLAGS[name];
-    if (flag) {
-      if (seen.has(name)) throw new Error(`Invalid setup argument: duplicate ${name}`);
-      seen.add(name);
-      const raw = separator === -1 ? args[++index] : arg.slice(separator + 1);
-      const values = [...new Set((raw ?? "").split(",").map((value) => value.trim()).filter(Boolean))];
-      if (values.length === 0) throw new Error(`Invalid setup argument: ${name} needs a comma-separated value`);
-      const unknown = values.find((value) => !flag.allowed.includes(value));
-      if (unknown) throw new Error(`Invalid setup argument: ${name} does not accept ${unknown}`);
-      selections[flag.key] = values;
+    if (MOVED_FLAGS.has(name)) {
+      throw new Error(`Invalid setup argument: ${name} is no longer supported; client registration moved to \`ticket-analyzer-mcp install\``);
+    }
+    if (name !== "--providers" && name !== "--dry-run") throw new Error("Invalid setup argument: unknown option");
+    if (seen.has(name)) throw new Error(`Invalid setup argument: duplicate ${name}`);
+    seen.add(name);
+    if (name === "--dry-run") {
+      dryRun = true;
       continue;
     }
-    if (arg !== "--configure-clients" && arg !== "--dry-run") {
-      throw new Error(`Invalid setup argument: ${arg}`);
-    }
-    if (seen.has(arg)) throw new Error(`Invalid setup argument: duplicate ${arg}`);
-    seen.add(arg);
+    const raw = separator === -1 ? args[++index] : arg.slice(separator + 1);
+    providers = [...new Set((raw ?? "").split(",").map((value) => value.trim()).filter(Boolean))];
+    if (providers.length === 0) throw new Error("Invalid setup argument: --providers needs a comma-separated value");
+    if (providers.some((value) => !Object.hasOwn(PROVIDER_ENV_VARS, value))) throw new Error("Invalid setup argument: unsupported value for --providers");
   }
-  const configureClients = seen.has("--configure-clients");
-  const dryRun = seen.has("--dry-run");
   // Omitted entirely rather than defaulted, because an empty selection object would
   // suppress the interactive prompts instead of falling through to them.
-  if (Object.keys(selections).length === 0) return { configureClients, dryRun };
-  return { configureClients, dryRun, selections };
+  return providers ? { dryRun, selections: { providers } } : { dryRun };
 }
 
 const CLIENT_ENV_KEYS = new Set([
   "PATH",
   "HOME",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+  "DISABLE_AUTOUPDATER",
   "USERPROFILE",
   "APPDATA",
   "LOCALAPPDATA",
@@ -244,7 +236,6 @@ export function createPromptAdapter(stdin = process.stdin, stdout = process.stdo
   const context = { input: stdin, output: stdout };
   return {
     providers: () => checkbox({ message: "Providers to configure:", choices: PROVIDER_CHOICES }, context),
-    client: () => checkbox({ message: "Clients to configure (leave all unchecked to configure later):", choices: CLIENT_CHOICES }, context),
     confirm: ({ message }) => confirm({ message }, context),
     input: ({ message }) => inquirerInput({ message }, context),
     password: ({ message }) => password({ message, mask: "*" }, context),
@@ -279,14 +270,13 @@ function reportSetupCompleteness(stdout, values) {
 
 async function loadCommandEnvironment(options) {
   const env = options.env ?? process.env;
-  const filePath = resolveEnvFilePath(options.cwd, env);
+  const cwd = options.cwd ?? process.cwd();
+  const root = env[ENV_FILE_VARIABLE]?.trim() ? cwd : (await resolveProjectRoot(cwd).catch(() => null))?.canonicalRoot ?? cwd;
+  const filePath = resolveEnvFilePath(root, env);
   const file = await readExistingEnv(filePath);
   const values = { ...file.values };
   for (const [name, value] of Object.entries(env)) {
     if (typeof value === "string") values[name] = value;
-  }
-  for (const [name, value] of Object.entries(file.values)) {
-    if (env[name] === undefined) env[name] = value;
   }
   return { env, values, filePath, file };
 }
@@ -306,6 +296,7 @@ export async function statusCommand(options = {}) {
   const stdout = options.stdout ?? process.stdout;
   const { values, filePath, file } = await loadCommandEnvironment(options);
   writeOutput(stdout, `ticket-analyzer-mcp ${VERSION} local status`);
+  writeOutput(stdout, "Configuration only; Claude approval and provider connections are not checked.");
   writeOutput(stdout, `Node.js: ${process.version}`);
   writeOutput(stdout, `.env: ${file.exists ? `found at ${filePath}` : `not found at ${filePath}`}`);
   for (const provider of Object.keys(PROVIDERS)) {
@@ -322,6 +313,9 @@ export async function doctorCommand(options = {}) {
 
   let providerStatus = options.providerStatus;
   if (!providerStatus) {
+    for (const key of PROVIDER_SECRET_KEYS) {
+      if (process.env[key] === undefined && typeof values[key] === "string") process.env[key] = values[key];
+    }
     providerStatus = {
       trello: async () => (await import("../dist/trello.js")).getTrelloStatus(),
       jira: async () => (await import("../dist/jira.js")).getJiraStatus(),
@@ -333,8 +327,8 @@ export async function doctorCommand(options = {}) {
     let response;
     try {
       response = await providerStatus[provider]?.();
-    } catch (error) {
-      response = { configured: true, connected: false, error: error instanceof Error ? error.message : String(error) };
+    } catch {
+      response = { configured: true, connected: false, error: "Connection check failed" };
     }
     const local = localStatus(values, provider);
     const safeResponse = response && typeof response === "object" ? { ...response } : {};
@@ -352,15 +346,16 @@ export async function doctorCommand(options = {}) {
 
 function helpText() {
   return [
-    "ticket-analyzer-mcp 3.0.0",
+    "ticket-analyzer-mcp 3.1.0",
     "",
     "Usage:",
     "  ticket-analyzer-mcp              Start the MCP server over stdio",
-    "  ticket-analyzer-mcp setup        Plan and confirm project-scoped provider and client setup",
-    "      --configure-clients          Compatibility alias for unified setup",
+    "  ticket-analyzer-mcp install      Register the server once per machine (Claude Code, Codex)",
+    "      --clients a,b                 Limit to these clients (claude, codex); default: every one on PATH",
+    "      --dry-run                     Print the commands without running anything",
+    "  ticket-analyzer-mcp setup        Store provider credentials in this project's .env (once per project)",
     "      --providers a,b               Select providers up front (trello, jira, azure)",
-    "      --clients a,b                 Select clients up front (claude, codex, pi)",
-    "      --dry-run                     Show the complete redacted plan without mutations; needs the flags above",
+    "      --dry-run                     Show the redacted plan without mutations; needs --providers",
     "  ticket-analyzer-mcp doctor       Diagnose Node, .env, provider, and connection status",
     "  ticket-analyzer-mcp status       Check local provider configuration without network calls",
     "  ticket-analyzer-mcp --help       Show this help",
@@ -374,7 +369,7 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
   const stderr = options.stderr ?? process.stderr;
   if (command === "--help" || command === "-h" || command === "help") {
     if (commandArgs.length > 0) {
-      writeOutput(stderr, `Invalid argument for ${command}: ${commandArgs[0]}. Run with --help for usage.`);
+      writeOutput(stderr, `Invalid argument for ${command}. Run with --help for usage.`);
       return 1;
     }
     writeOutput(stdout, helpText());
@@ -389,8 +384,6 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
         ...setupArgs,
         promptAdapter: options.promptAdapter ?? (stdin.isTTY ? createPromptAdapter(stdin, stdout) : undefined),
         setupManager: options.setupManager ?? runSetupManager,
-        resolveExecutable: options.resolveExecutable ?? resolveExecutable,
-        runCommand: options.runCommand ?? runCommand,
       })) ?? 0;
     } catch (error) {
       if (error instanceof Error && /^Invalid setup argument:/i.test(error.message)) {
@@ -400,9 +393,28 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
       throw error;
     }
   }
+  if (command === "install") {
+    try {
+      const installArgs = parseInstallArgs(commandArgs);
+      const stdin = options.stdin ?? process.stdin;
+      return await installCommand({
+        ...options,
+        ...installArgs,
+        promptAdapter: options.promptAdapter ?? (stdin.isTTY ? createPromptAdapter(stdin, stdout) : undefined),
+        resolveExecutable: options.resolveExecutable ?? resolveExecutable,
+        runCommand: options.runCommand ?? runCommand,
+      });
+    } catch (error) {
+      if (error instanceof Error && /^Invalid install argument:/i.test(error.message)) {
+        writeOutput(stderr, `${error.message}. Run with --help for usage.`);
+        return 1;
+      }
+      throw error;
+    }
+  }
   if (command === "doctor" || command === "status") {
     if (commandArgs.length > 0) {
-      writeOutput(stderr, `Invalid argument for ${command}: ${commandArgs[0]}. Run with --help for usage.`);
+      writeOutput(stderr, `Invalid argument for ${command}. Run with --help for usage.`);
       return 1;
     }
     if (command === "doctor") await doctorCommand(options);
@@ -410,7 +422,7 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
     return 0;
   }
   if (command) {
-    writeOutput(stderr, `Unknown command: ${command}. Run with --help for usage.`);
+    writeOutput(stderr, "Unknown command. Run with --help for usage.");
     return 1;
   }
   if (options.startServer) return options.startServer();

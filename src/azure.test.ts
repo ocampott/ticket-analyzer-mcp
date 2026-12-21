@@ -350,6 +350,23 @@ describe("getAzureWorkItem", () => {
     expect(headers.Authorization).toBe(expected);
   });
 
+  it("shares the attachment limit across the entire tree, including inline images", async () => {
+    const node = (id: number, child?: number) => {
+      const raw = chainNode(id, child);
+      const html = Array.from({ length: 12 }, (_, index) =>
+        `<img src="data:image/png;base64,${Buffer.from(id + ":" + index).toString("base64")}">`).join("");
+      return { ...raw, fields: { ...raw.fields, "System.Description": html } };
+    };
+    mockFetch.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/comments")) return makeResponse(200, { comments: [], totalCount: 0, count: 0 });
+      if (url.includes("/workitems/1?")) return makeResponse(200, node(1, 2));
+      return makeResponse(200, { value: [node(2)] });
+    });
+    expect((await getAzureWorkItem(1)).images).toHaveLength(0);
+    expect((await getAzureWorkItem(1, true)).images).toHaveLength(20);
+  });
+
   it("maps the core fields", async () => {
     wireHappyPath();
     const { workItem } = await getAzureWorkItem(1596, false);
@@ -711,8 +728,9 @@ describe("getAzureStatus", () => {
   });
 
   it("does not throw when the network is down", async () => {
-    mockFetch.mockRejectedValue(new Error("ENOTFOUND"));
+    mockFetch.mockRejectedValue(new Error("ENOTFOUND private-marker"));
     const status = await getAzureStatus();
-    expect(status).toMatchObject({ configured: true, connected: false, error: "ENOTFOUND" });
+    expect(status).toMatchObject({ configured: true, connected: false, error: expect.stringMatching(/conexión/) });
+    expect(status.error).not.toContain("private-marker");
   });
 });

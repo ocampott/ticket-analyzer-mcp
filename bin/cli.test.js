@@ -24,12 +24,13 @@ describe("ticket-analyzer CLI", () => {
     const output = [];
     await runCli(["--help"], { stdout: { write: (text) => output.push(text) } });
     const text = output.join(" ");
-    expect(text).toContain("ticket-analyzer-mcp 3.0.0");
+    expect(text).toContain("ticket-analyzer-mcp 3.1.0");
     expect(text).toContain("ticket-analyzer-mcp setup");
-    expect(text).toContain("--configure-clients");
+    expect(text).toContain("ticket-analyzer-mcp install");
     expect(text).toMatch(/--providers a,b.*trello, jira, azure/i);
-    expect(text).toMatch(/--clients a,b.*claude, codex, pi/i);
-    expect(text).toMatch(/--dry-run.*complete redacted plan.*needs the flags above/i);
+    expect(text).toMatch(/--clients a,b.*claude, codex/i);
+    expect(text).toMatch(/--dry-run.*redacted plan.*needs --providers/i);
+    expect(text).not.toMatch(/--configure-clients|--local/);
     expect(text).not.toContain("npx");
   });
 
@@ -78,19 +79,16 @@ describe("ticket-analyzer CLI", () => {
   });
 
   test.each([
-    [[], { configureClients: false, dryRun: false }],
-    [["--dry-run"], { configureClients: false, dryRun: true }],
-    [["--configure-clients"], { configureClients: true, dryRun: false }],
-    [["--dry-run", "--configure-clients"], { configureClients: true, dryRun: true }],
-    [["--configure-clients", "--dry-run"], { configureClients: true, dryRun: true }],
-  ])("parses client setup flags: %p", (args, expected) => {
+    [[], { dryRun: false }],
+    [["--dry-run"], { dryRun: true }],
+    [["--dry-run", "--providers", "azure"], { dryRun: true, selections: { providers: ["azure"] } }],
+  ])("parses setup flags: %p", (args, expected) => {
     expect(parseSetupArgs(args)).toEqual(expected);
   });
 
   test.each([
-    ["--configure-clients", "--configure-clients"],
     ["--dry-run", "--dry-run"],
-    ["--configure-clients", "unexpected"],
+    ["--dry-run", "unexpected"],
   ])("rejects invalid setup arguments: %p", (args) => {
     expect(() => parseSetupArgs(args)).toThrow(/invalid setup argument/i);
   });
@@ -100,20 +98,17 @@ describe("ticket-analyzer CLI", () => {
   test.each([
     [["--providers", "trello"], { providers: ["trello"] }],
     [["--providers=trello,jira,azure"], { providers: ["trello", "jira", "azure"] }],
-    [["--clients", "claude,pi"], { clients: ["claude", "pi"] }],
-    [["--providers", "jira", "--clients", "codex"], { providers: ["jira"], clients: ["codex"] }],
     [["--providers", "trello,trello"], { providers: ["trello"] }],
   ])("parses explicit setup selections: %p", (args, selections) => {
     expect(parseSetupArgs(args).selections).toEqual(selections);
   });
 
-  test("omits selections entirely when neither flag is given, so prompting still applies", () => {
+  test("omits selections entirely when --providers is not given, so prompting still applies", () => {
     expect(parseSetupArgs(["--dry-run"]).selections).toBeUndefined();
   });
 
   test.each([
     ["--providers", "bitbucket"],
-    ["--clients", "vscode"],
     ["--providers", ""],
     ["--providers"],
     ["--providers", "trello", "--providers", "jira"],
@@ -122,21 +117,21 @@ describe("ticket-analyzer CLI", () => {
   });
 
 
-  test("setup dry-run delegates the unified manager instead of legacy client commands", async () => {
+  test("setup dry-run delegates the credentials manager", async () => {
     const setupManager = jest.fn().mockResolvedValue(0);
 
     await expect(runCli(["setup", "--dry-run"], { setupManager })).resolves.toBe(0);
 
-    expect(setupManager).toHaveBeenCalledWith(expect.objectContaining({ configureClients: false, dryRun: true }));
+    expect(setupManager).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }));
   });
 
-
-  test("setup compatibility alias delegates the same unified manager contract", async () => {
-    const setupManager = jest.fn().mockResolvedValue(0);
-
-    await expect(runCli(["setup", "--configure-clients"], { setupManager })).resolves.toBe(0);
-
-    expect(setupManager).toHaveBeenCalledWith(expect.objectContaining({ configureClients: true, dryRun: false }));
+  test.each(["--clients", "--clients=claude", "--local", "--configure-clients"])("setup %s fails with a pointer to install", async (flag) => {
+    const setupManager = jest.fn();
+    const output = [];
+    await expect(runCli(["setup", flag, ...(flag === "--clients" ? ["claude"] : [])], { setupManager, stderr: { write: (text) => output.push(text) } })).resolves.toBe(1);
+    expect(setupManager).not.toHaveBeenCalled();
+    expect(output.join("")).toContain("ticket-analyzer-mcp install");
+    expect(output.join("").trim().split("\n")).toHaveLength(1);
   });
 
 
@@ -156,6 +151,7 @@ describe("ticket-analyzer CLI", () => {
       clientEnv: {
         PATH: "/safe/bin",
         HOME: "/home/person",
+        CODEX_HOME: "/home/person/.codex",
         USERPROFILE: "C:\\Users\\person",
         TICKET_ANALYZER_ENV_FILE: "/workspace/project/.env",
         TRELLO_API_KEY: "provider-key",
@@ -178,7 +174,7 @@ describe("ticket-analyzer CLI", () => {
       expect.objectContaining({
         shell: false,
         cwd,
-        env: { PATH: "/safe/bin", HOME: "/home/person", USERPROFILE: "C:\\Users\\person" },
+        env: { PATH: "/safe/bin", HOME: "/home/person", CODEX_HOME: "/home/person/.codex", USERPROFILE: "C:\\Users\\person" },
         stdio: ["ignore", "pipe", "pipe"],
       }),
     );
@@ -293,23 +289,21 @@ describe("ticket-analyzer CLI", () => {
     expect(resolveExecutable("client", { PATH: bin, PATHEXT: ".CMD;.BAT" }, cwd, "win32")).toBeNull();
   });
 
-  test("bare setup and its alias delegate one compatible manager contract", async () => {
+  test("bare setup and --dry-run delegate one manager contract", async () => {
     const calls = [];
     const setupManager = jest.fn(async (options) => { calls.push(options); return 0; });
     await expect(runCli(["setup"], { setupManager })).resolves.toBe(0);
-    await expect(runCli(["setup", "--configure-clients"], { setupManager })).resolves.toBe(0);
     await expect(runCli(["setup", "--dry-run"], { setupManager })).resolves.toBe(0);
-    expect(setupManager).toHaveBeenCalledTimes(3);
-    expect(calls[0]).toEqual(expect.objectContaining({ configureClients: false, dryRun: false }));
-    expect(calls[1]).toEqual(expect.objectContaining({ configureClients: true, dryRun: false }));
-    expect(calls[2]).toEqual(expect.objectContaining({ configureClients: false, dryRun: true }));
+    expect(setupManager).toHaveBeenCalledTimes(2);
+    expect(calls[0]).toEqual(expect.objectContaining({ dryRun: false }));
+    expect(calls[1]).toEqual(expect.objectContaining({ dryRun: true }));
   });
 
   test("setup delegates to the unified manager without an injected manager option", async () => {
     const cwd = await mkdtemp(path.join(os.tmpdir(), "ticket-analyzer-cli-"));
     await writeFile(path.join(cwd, "package.json"), "{}\n");
     const output = [];
-    const promptAdapter = { providers: jest.fn(), client: jest.fn(), input: jest.fn(), password: jest.fn(), confirm: jest.fn() };
+    const promptAdapter = { providers: jest.fn(), input: jest.fn(), password: jest.fn(), confirm: jest.fn() };
 
     await expect(setupCommand({
       cwd,
@@ -317,11 +311,11 @@ describe("ticket-analyzer CLI", () => {
       stdin: { isTTY: false },
       stdout: { write: (text) => output.push(text) },
       promptAdapter,
-      selections: { providers: [], clients: [] },
+      selections: { providers: [] },
       dryRun: true,
     })).resolves.toBe(0);
 
-    expect(output.join(" ")).toMatch(/unified project setup plan/i);
+    expect(output.join(" ")).toMatch(/credential setup plan/i);
     expect(promptAdapter.providers).not.toHaveBeenCalled();
   });
 
@@ -336,7 +330,7 @@ describe("ticket-analyzer CLI", () => {
       env: {},
       stdin: { isTTY: false },
       stdout: { isTTY: false, write: (text) => output.push(text) },
-      selections: { providers: [], clients: [] },
+      selections: { providers: [] },
       dryRun: true,
     });
 
@@ -358,7 +352,7 @@ describe("ticket-analyzer CLI", () => {
       env: {},
       stdin: { isTTY: false },
       stdout: { isTTY: false, write: (text) => output.push(text) },
-      selections: { providers: [], clients: [] },
+      selections: { providers: [] },
       dryRun: true,
     });
 
@@ -380,25 +374,31 @@ describe("ticket-analyzer CLI", () => {
     expect(output.join(" ")).toMatch(/non-TTY/i);
   });
 
-  test("runCli supplies hardened defaults to the unified setup manager", async () => {
-    const setupManager = jest.fn().mockResolvedValue(0);
-    await expect(runCli(["setup"], { setupManager })).resolves.toBe(0);
-    expect(setupManager).toHaveBeenCalledWith(expect.objectContaining({
-      resolveExecutable,
-      runCommand,
-    }));
+  test("runCli supplies the hardened runner to install", async () => {
+    const output = [];
+    await expect(runCli(["install", "--dry-run"], {
+      stdin: { isTTY: false },
+      stdout: { isTTY: false, write: (text) => output.push(text) },
+      env: { PATH: "" },
+    })).resolves.toBe(1);
+    expect(output.join("")).toMatch(/claude: not found on PATH/);
+  });
+
+  test("install rejects unknown arguments without echoing them", async () => {
+    const output = [];
+    await expect(runCli(["install", "--private-marker"], { stderr: { write: (text) => output.push(text) } })).resolves.toBe(1);
+    expect(output.join("")).not.toContain("private-marker");
   });
 
 test("dry-run with explicit selections renders without prompts, writes, or spawns", async () => {
     const cwd = await mkdtemp(path.join(os.tmpdir(), "ticket-analyzer-cli-"));
     await writeFile(path.join(cwd, "package.json"), "{}\\n");
     const output = [];
-    const promptAdapter = { providers: jest.fn(), client: jest.fn(), input: jest.fn(), password: jest.fn(), confirm: jest.fn() };
+    const promptAdapter = { providers: jest.fn(), input: jest.fn(), password: jest.fn(), confirm: jest.fn() };
     const executeOperation = jest.fn();
-    await expect(setupCommand({ cwd, env: {}, stdin: { isTTY: false }, stdout: { write: (text) => output.push(text) }, promptAdapter, selections: { providers: [], clients: [] }, dryRun: true, executeOperation })).resolves.toBe(0);
-    expect(output.join(" ")).toMatch(/unified project setup plan/i);
+    await expect(setupCommand({ cwd, env: {}, stdin: { isTTY: false }, stdout: { write: (text) => output.push(text) }, promptAdapter, selections: { providers: [] }, dryRun: true, executeOperation })).resolves.toBe(0);
+    expect(output.join(" ")).toMatch(/credential setup plan/i);
     expect(promptAdapter.providers).not.toHaveBeenCalled();
-    expect(promptAdapter.client).not.toHaveBeenCalled();
     expect(promptAdapter.confirm).not.toHaveBeenCalled();
     expect(executeOperation).not.toHaveBeenCalled();
   });
@@ -406,6 +406,21 @@ test("dry-run with explicit selections renders without prompts, writes, or spawn
 test("runCli rejects arguments for non-setup commands", async () => {
     const output = [];
     await expect(runCli(["status", "unexpected"], { stderr: { write: (text) => output.push(text) } })).resolves.toBe(1);
-    expect(output.join(" ")).toMatch(/invalid argument.*status.*unexpected/i);
+    expect(output.join(" ")).toMatch(/invalid argument.*status/i);
+    expect(output.join(" ")).not.toContain("unexpected");
   });
+});
+
+test("CLI usage errors and doctor exceptions do not echo caller-supplied strings", async () => {
+  const output = [];
+  const sink = { write: (text) => output.push(text) };
+  for (const args of [["setup", "--private-marker"], ["private-marker"], ["doctor", "private-marker"]]) {
+    expect(await runCli(args, { stderr: sink })).toBe(1);
+  }
+  await doctorCommand({
+    stdout: sink,
+    env: { TRELLO_API_KEY: "sample", TRELLO_TOKEN: "test" },
+    providerStatus: { trello: async () => { throw new Error("private-marker"); } },
+  });
+  expect(output.join(" ")).not.toContain("private-marker");
 });

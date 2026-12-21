@@ -1,6 +1,7 @@
-import { HttpError, withRetry } from "./retry.js";
+import { PublicError, publicError } from "./security.js";
+import { HttpError, providerRequest } from "./retry.js";
 import { assertFiniteInteger } from "./validation.js";
-import { downloadBytes, mapWithConcurrency } from "./download.js";
+import { attachmentBudget, type AttachmentBudget, downloadBytes, mapWithConcurrency } from "./download.js";
 
 export interface AzureImage {
   name: string;
@@ -195,7 +196,6 @@ export function extractBodyImages(
       const base64 = rawData.replace(/\s+/g, "");
       // base64 carries 3 bytes per 4 chars
       if ((base64.length * 3) / 4 > MAX_IMAGE_BYTES) {
-        console.error(`[azure] Skipping inline image > 5MB in ${prefix}`);
         return "[imagen embebida omitida: supera 5MB]";
       }
       const name = `${prefix}-${n++}.${EXT_FOR_MIME[mimeType.toLowerCase()] ?? "bin"}`;
@@ -273,7 +273,7 @@ function getCredentials(): { org: string; project: string; authHeader: string } 
   const pat = process.env.AZURE_DEVOPS_PAT;
 
   if (!org || !project || !pat) {
-    throw new Error(
+    throw new PublicError(
       "Azure DevOps credentials not configured. Run /ticket-analyzer:setup to set up your organization, project, and PAT."
     );
   }
@@ -288,36 +288,35 @@ function projectUrl(org: string, project: string): string {
 }
 
 async function fetchAzure<T>(url: string, authHeader: string, init?: RequestInit): Promise<T> {
-  return withRetry(async () => {
-    const response = await fetch(url, {
-      ...init,
-      headers: {
-        Authorization: authHeader,
-        Accept: "application/json",
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
-        ...init?.headers,
-      },
-    });
+  const response = await providerRequest(url, {
+    ...init,
+    headers: {
+      Authorization: authHeader,
+      Accept: "application/json",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  }, true);
 
-    // Azure answers an invalid or expired PAT with 203 and an HTML sign-in page.
-    // 203 is inside the 2xx range, so response.ok is true — check it before ok.
-    if (response.status === 203 || response.status === 401) {
-      throw new Error("revisar credenciales de Azure DevOps (PAT vencido o sin scope Work Items)");
-    }
+  // Azure answers an invalid or expired PAT with 203 and an HTML sign-in page.
+  // 203 is inside the 2xx range, so response.ok is true — check it before ok.
+  if (response.status === 203 || response.status === 401) {
+    throw new PublicError("revisar credenciales de Azure DevOps (PAT vencido o sin scope Work Items)");
+  }
 
-    if (!response.ok) {
-      if (response.status === 404) throw new Error("work item no encontrado");
-      if (response.status === 403) throw new Error("el PAT no tiene permisos sobre este proyecto");
-      throw new HttpError(response.status, `Azure DevOps API error: HTTP ${response.status} ${response.statusText}`);
-    }
+  if (!response.ok) {
+    if (response.status === 404) throw new PublicError("work item no encontrado");
+    if (response.status === 403) throw new PublicError("el PAT no tiene permisos sobre este proyecto");
+    throw new HttpError(response.status, `Azure DevOps API error: HTTP ${response.status}`);
+  }
 
-    return response.json() as Promise<T>;
-  });
+  return response.json() as Promise<T>;
 }
 
-async function downloadAttachment(url: string, authHeader: string, maxBytes: number, allowTruncated = false): Promise<Uint8Array | null> {
+async function downloadAttachment(url: string, authHeader: string, maxBytes: number, allowTruncated: boolean, budget?: AttachmentBudget): Promise<Uint8Array | null> {
   return downloadBytes(url, {
     maxBytes,
+    budget,
     allowTruncated,
     headers: { Authorization: authHeader },
     credentialOrigins: [AZURE_ATTACHMENT_ORIGIN],
@@ -325,12 +324,10 @@ async function downloadAttachment(url: string, authHeader: string, maxBytes: num
   });
 }
 
-export async function downloadAzureImage(url: string, authHeader: string): Promise<string | null> {
-  console.error(`[azure] Downloading image: ${url}`);
-  const buffer = await downloadAttachment(url, authHeader, MAX_IMAGE_BYTES);
+export async function downloadAzureImage(url: string, authHeader: string, budget?: AttachmentBudget): Promise<string | null> {
+  const buffer = await downloadAttachment(url, authHeader, MAX_IMAGE_BYTES, false, budget);
   if (!buffer) return null;
   if (buffer.byteLength > MAX_IMAGE_BYTES) {
-    console.error(`[azure] Skipping image > 5MB: ${url}`);
     return null;
   }
   return Buffer.from(buffer).toString("base64");
@@ -338,10 +335,10 @@ export async function downloadAzureImage(url: string, authHeader: string): Promi
 
 export async function downloadAzureText(
   url: string,
-  authHeader: string
+  authHeader: string,
+  budget?: AttachmentBudget
 ): Promise<{ content: string; truncated: boolean } | null> {
-  console.error(`[azure] Downloading text attachment: ${url}`);
-  const buffer = await downloadAttachment(url, authHeader, MAX_TEXT_BYTES, true);
+  const buffer = await downloadAttachment(url, authHeader, MAX_TEXT_BYTES, true, budget);
   if (!buffer) return null;
 
   let text = new TextDecoder().decode(buffer);
@@ -560,7 +557,7 @@ function attachmentsOf(raw: RawWorkItem): AzureAttachment[] {
 
 export async function getAzureWorkItem(
   workItemId: number,
-  includeImages = true,
+  includeImages = false,
   maxComments?: number,
   includeTextAttachments = false,
   maxDepth = DEFAULT_MAX_DEPTH,
@@ -574,14 +571,12 @@ export async function getAzureWorkItem(
   const { org, project, authHeader } = getCredentials();
   const baseUrl = projectUrl(org, project);
 
-  console.error(`[azure] GET work item ${workItemId}`);
   const raw = await fetchAzure<RawWorkItem>(
     `${baseUrl}/workitems/${workItemId}?$expand=all&api-version=7.1`,
     authHeader
   );
 
   const { nodes, truncated, skipped, inaccessible, nodeCapped } = await collectTree(org, raw, authHeader, maxDepth, maxNodes);
-  console.error(`[azure] Tree: ${nodes.size} work item(s)${truncated ? " (truncado)" : ""}`);
 
   // Comments live on their own endpoint, so this is one call per node — run them together
   const commentsById = new Map<number, AzureComment[]>();
@@ -651,6 +646,7 @@ export async function getAzureWorkItem(
     url: `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_workitems/edit/${id}`,
   });
 
+  const downloads = attachmentBudget();
   const inlineImages: AzureImage[] = [];
   const referencedImages: AzureImageRef[] = [];
   const seenInline = new Set<string>();
@@ -666,6 +662,10 @@ export async function getAzureWorkItem(
     for (const img of inline) {
       // The same screenshot often gets pasted into both a description and a comment
       if (seenInline.has(img.base64)) continue;
+      const size = Buffer.byteLength(img.base64, "base64");
+      if (!downloads.remainingFiles || size > downloads.remainingBytes) continue;
+      downloads.remainingFiles--;
+      downloads.remainingBytes -= size;
       seenInline.add(img.base64);
       inlineImages.push(img);
     }
@@ -739,7 +739,7 @@ export async function getAzureWorkItem(
       uniqueAttachments.filter((a) => isImageAttachment(a.name)),
       3,
       async (a): Promise<AzureImage | null> => {
-          const base64 = await downloadAzureImage(a.url, authHeader);
+          const base64 = await downloadAzureImage(a.url, authHeader, downloads);
           return base64 ? { name: a.name, mimeType: a.mimeType, base64, url: a.url } : null;
       }
     );
@@ -749,7 +749,7 @@ export async function getAzureWorkItem(
       referencedImages.filter((ref) => !attachedUrls.has(ref.url)),
       3,
       async (ref): Promise<AzureImage | null> => {
-          const base64 = await downloadAzureImage(ref.url, authHeader);
+          const base64 = await downloadAzureImage(ref.url, authHeader, downloads);
           return base64 ? { name: ref.name, mimeType: mimeFromName(ref.name), base64, url: ref.url } : null;
       }
     );
@@ -768,7 +768,7 @@ export async function getAzureWorkItem(
       uniqueAttachments.filter((a) => !isImageAttachment(a.name) && isTextAttachment(a.name, a.mimeType)),
       3,
       async (a): Promise<TextAttachment | null> => {
-          const result = await downloadAzureText(a.url, authHeader);
+          const result = await downloadAzureText(a.url, authHeader, downloads);
           if (!result) return null;
           return { name: a.name, mimeType: a.mimeType, content: result.content, truncated: result.truncated };
       }
@@ -827,7 +827,6 @@ export async function searchAzureWorkItems(
     ? wiql
     : `SELECT ${DEFAULT_WIQL_FIELDS} FROM WorkItems WHERE ${wiql} ORDER BY [System.ChangedDate] DESC`;
 
-  console.error(`[azure] WIQL query`);
   const result = await fetchAzure<{ workItems?: { id: number }[] }>(
     `${baseUrl}/wiql?$top=${maxResults}&api-version=7.1`,
     authHeader,
@@ -859,7 +858,7 @@ export async function addAzureComment(workItemId: number, text: string): Promise
   const { org, project, authHeader } = getCredentials();
   const baseUrl = projectUrl(org, project);
 
-  const response = await fetch(
+  const response = await providerRequest(
     `${baseUrl}/workItems/${workItemId}/comments?api-version=7.1-preview.3`,
     {
       method: "POST",
@@ -873,14 +872,14 @@ export async function addAzureComment(workItemId: number, text: string): Promise
   );
 
   if (response.status === 203 || response.status === 401) {
-    throw new Error("revisar credenciales de Azure DevOps (PAT vencido o sin scope Work Items)");
+    throw new PublicError("revisar credenciales de Azure DevOps (PAT vencido o sin scope Work Items)");
   }
 
   if (!response.ok) {
     if (response.status === 403) {
-      throw new Error("el PAT no tiene permiso de escritura (necesita scope Work Items: Read & Write)");
+      throw new PublicError("el PAT no tiene permiso de escritura (necesita scope Work Items: Read & Write)");
     }
-    throw new Error(`Azure DevOps comment failed: HTTP ${response.status} ${response.statusText}`);
+    throw new PublicError(`Azure DevOps comment failed: HTTP ${response.status}`);
   }
 }
 
@@ -906,7 +905,7 @@ export async function getAzureStatus(): Promise<AzureStatusResult> {
 
   try {
     // workitemtypes only needs the Work Items (Read) scope, unlike the projects endpoint
-    const response = await fetch(`${projectUrl(org, project)}/workitemtypes?api-version=7.1`, {
+    const response = await providerRequest(`${projectUrl(org, project)}/workitemtypes?api-version=7.1`, {
       headers: { Authorization: authHeader, Accept: "application/json" },
     });
 
@@ -941,7 +940,7 @@ export async function getAzureStatus(): Promise<AzureStatusResult> {
       connected: false,
       org,
       project,
-      error: err instanceof Error ? err.message : String(err),
+      error: publicError(err),
     };
   }
 }

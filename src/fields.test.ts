@@ -77,10 +77,10 @@ describe("getJiraCustomFields", () => {
     expect(result.epicField).toBeNull();
   });
 
-  it("caches null result on error — no retry on next call", async () => {
-    mockFetch.mockResolvedValueOnce(makeResponse(500, {}));
+  it("bounds transient retries and caches null after exhaustion", async () => {
+    mockFetch.mockResolvedValue(makeResponse(500, {}));
     await getJiraCustomFields();
     await getJiraCustomFields();
-    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledTimes(3);
   });
 });

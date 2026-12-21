@@ -5,6 +5,12 @@ on:
     tags:
       - 'v*'
 
+# npm Trusted Publishing: the job authenticates with a short-lived OIDC token,
+# so no npm secret is stored or passed. Requires npm 11.5.1+ (Node 24 ships it).
+permissions:
+  id-token: write
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -17,7 +23,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'npm'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
@@ -31,5 +36,3 @@ jobs:
 
       - name: Publish
         run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

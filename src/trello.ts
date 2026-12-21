@@ -1,4 +1,6 @@
-import { downloadBytes, mapWithConcurrency } from "./download.js";
+import { providerRequest } from "./retry.js";
+import { PublicError, publicError } from "./security.js";
+import { attachmentBudget, type AttachmentBudget, downloadBytes, mapWithConcurrency } from "./download.js";
 import { assertFiniteInteger } from "./validation.js";
 
 export interface TrelloCard {
@@ -114,12 +116,12 @@ export function isTextAttachment(name: string, mimeType: string): boolean {
   return TEXT_EXTENSIONS.has(name.slice(dot).toLowerCase());
 }
 
-export async function downloadTextAttachment(url: string): Promise<{ content: string; truncated: boolean } | null> {
-  const { apiKey, token } = getCredentials();
+export async function downloadTextAttachment(url: string, budget?: AttachmentBudget): Promise<{ content: string; truncated: boolean } | null> {
   const bytes = await downloadBytes(url, {
+    budget,
     maxBytes: MAX_TEXT_BYTES,
     allowTruncated: true,
-    headers: { Authorization: `OAuth oauth_consumer_key="${apiKey}", oauth_token="${token}"` },
+    headers: trelloHeaders(),
     credentialOrigins: TRELLO_ATTACHMENT_ORIGINS,
     allowedOrigins: TRELLO_ATTACHMENT_ORIGINS,
   });
@@ -137,7 +139,7 @@ function getCredentials(): { apiKey: string; token: string } {
   const token = process.env.TRELLO_TOKEN;
 
   if (!apiKey || !token) {
-    throw new Error(
+    throw new PublicError(
       "Trello credentials not configured. Run /ticket-analyzer:setup to set up your API key and token."
     );
   }
@@ -145,29 +147,34 @@ function getCredentials(): { apiKey: string; token: string } {
   return { apiKey, token };
 }
 
+function trelloHeaders() {
+  const { apiKey, token } = getCredentials();
+  return { Authorization: `OAuth oauth_consumer_key="${apiKey}", oauth_token="${token}"` };
+}
+
 async function fetchTrello<T>(url: string): Promise<T> {
-  const response = await fetch(url);
+  const response = await providerRequest(url, { headers: trelloHeaders() });
 
   if (!response.ok) {
     if (response.status === 404) {
-      throw new Error("tarjeta no encontrada");
+      throw new PublicError("tarjeta no encontrada");
     }
     if (response.status === 401) {
-      throw new Error("revisar credenciales");
+      throw new PublicError("revisar credenciales");
     }
-    throw new Error(
-      `Trello API error: HTTP ${response.status} ${response.statusText}`
+    throw new PublicError(
+      `Trello API error: HTTP ${response.status}`
     );
   }
 
   return response.json() as Promise<T>;
 }
 
-export async function downloadImage(url: string): Promise<string | null> {
-  const { apiKey, token } = getCredentials();
+export async function downloadImage(url: string, budget?: AttachmentBudget): Promise<string | null> {
   const bytes = await downloadBytes(url, {
+    budget,
     maxBytes: MAX_IMAGE_BYTES,
-    headers: { Authorization: `OAuth oauth_consumer_key="${apiKey}", oauth_token="${token}"` },
+    headers: trelloHeaders(),
     credentialOrigins: TRELLO_ATTACHMENT_ORIGINS,
     allowedOrigins: TRELLO_ATTACHMENT_ORIGINS,
   });
@@ -176,15 +183,13 @@ export async function downloadImage(url: string): Promise<string | null> {
 
 export async function getTrelloCard(
   cardId: string,
-  includeImages = true,
+  includeImages = false,
   maxComments?: number,
   includeTextAttachments = false
 ): Promise<TrelloCardData> {
   if (maxComments !== undefined) assertFiniteInteger(maxComments, "max_comments", { min: 0, max: MAX_COMMENT_BUDGET });
-  const { apiKey, token } = getCredentials();
-  const url = `https://api.trello.com/1/cards/${cardId}?fields=name,desc,due,labels&members=true&member_fields=fullName&checklists=all&list=true&list_fields=name&actions=commentCard&actions_limit=100&attachments=true&attachment_fields=name,url,mimeType,isUpload,bytes&key=${apiKey}&token=${token}`;
+  const url = `https://api.trello.com/1/cards/${encodeURIComponent(cardId)}?fields=name,desc,due,labels&members=true&member_fields=fullName&checklists=all&list=true&list_fields=name&actions=commentCard&actions_limit=100&attachments=true&attachment_fields=name,url,mimeType,isUpload,bytes`;
 
-  console.error(`[trello] GET card ${cardId}`);
   const card = await fetchTrello<TrelloCard>(url);
 
   const rawActions = card.actions ?? [];
@@ -192,7 +197,7 @@ export async function getTrelloCard(
   let fetchCursor = rawActions.at(-1)?.id ?? null;
   let commentPages = 1;
   while (rawActions.length < budget && rawActions.length >= COMMENT_PAGE_SIZE && fetchCursor && commentPages < MAX_COMMENT_PAGES) {
-    const page = await fetchTrello<TrelloAction[]>(`https://api.trello.com/1/cards/${cardId}/actions?filter=commentCard&limit=${Math.min(COMMENT_PAGE_SIZE, budget - rawActions.length)}&before=${encodeURIComponent(fetchCursor)}&key=${apiKey}&token=${token}`);
+    const page = await fetchTrello<TrelloAction[]>(`https://api.trello.com/1/cards/${encodeURIComponent(cardId)}/actions?filter=commentCard&limit=${Math.min(COMMENT_PAGE_SIZE, budget - rawActions.length)}&before=${encodeURIComponent(fetchCursor)}`);
     rawActions.push(...page);
     fetchCursor = page.at(-1)?.id ?? null;
     commentPages++;
@@ -212,6 +217,7 @@ export async function getTrelloCard(
     (a) => !a.mimeType?.startsWith("image/")
   );
 
+  const downloads = attachmentBudget();
   let images: TrelloImage[] = [];
 
   if (includeImages) {
@@ -219,7 +225,7 @@ export async function getTrelloCard(
       imageAttachments,
       3,
       async (a): Promise<TrelloImage | null> => {
-        const base64 = await downloadImage(a.url);
+        const base64 = await downloadImage(a.url, downloads);
         if (!base64) return null;
         return { name: a.name, mimeType: a.mimeType, base64, url: a.url };
       }
@@ -236,7 +242,7 @@ export async function getTrelloCard(
       textCandidates,
       3,
       async (a): Promise<TextAttachment | null> => {
-        const result = await downloadTextAttachment(a.url);
+        const result = await downloadTextAttachment(a.url, downloads);
         if (!result) return null;
         return { name: a.name, mimeType: a.mimeType, content: result.content, truncated: result.truncated };
       }
@@ -298,13 +304,12 @@ export async function listTrelloCards(options: {
   listName?: string;
   query?: string;
 }): Promise<TrelloCardSummary[]> {
-  const { apiKey, token } = getCredentials();
   const { boardId, listName, query } = options;
 
   const effectiveBoardId = boardId ?? process.env.TRELLO_DEFAULT_BOARD_ID;
 
   if (!effectiveBoardId && !query) {
-    throw new Error("board_id or query is required");
+    throw new PublicError("board_id or query is required");
   }
 
   interface RawCardSummary {
@@ -325,10 +330,10 @@ export async function listTrelloCards(options: {
 
     const [cards, lists] = await Promise.all([
       fetchTrello<RawCardSummary[]>(
-        `https://api.trello.com/1/boards/${effectiveBoardId}/cards/open?fields=name,idList,labels,due&key=${apiKey}&token=${token}`
+        `https://api.trello.com/1/boards/${encodeURIComponent(effectiveBoardId)}/cards/open?fields=name,idList,labels,due`
       ),
       fetchTrello<RawList[]>(
-        `https://api.trello.com/1/boards/${effectiveBoardId}/lists/open?fields=name&key=${apiKey}&token=${token}`
+        `https://api.trello.com/1/boards/${encodeURIComponent(effectiveBoardId)}/lists/open?fields=name`
       ),
     ]);
 
@@ -361,7 +366,7 @@ export async function listTrelloCards(options: {
   }
 
   const data = await fetchTrello<TrelloSearchResponse>(
-    `https://api.trello.com/1/search?query=${encodeURIComponent(query!)}&modelTypes=cards&card_fields=name,idList,labels,due&key=${apiKey}&token=${token}`
+    `https://api.trello.com/1/search?query=${encodeURIComponent(query!)}&modelTypes=cards&card_fields=name,idList,labels,due`
   );
 
   return data.cards.map((c) => ({
@@ -391,8 +396,7 @@ export async function getTrelloStatus(): Promise<TrelloStatusResult> {
   }
 
   try {
-    const params = new URLSearchParams({ key: apiKey, token, fields: "fullName,email,username" });
-    const response = await fetch(`https://api.trello.com/1/members/me?${params.toString()}`);
+    const response = await providerRequest(`https://api.trello.com/1/members/me?fields=fullName,email,username`, { headers: trelloHeaders() });
 
     if (!response.ok) {
       const msg = response.status === 401 ? "credenciales inválidas" : `HTTP ${response.status}`;
@@ -402,7 +406,7 @@ export async function getTrelloStatus(): Promise<TrelloStatusResult> {
     const data = await response.json() as { username: string; fullName: string; email: string };
     return { configured: true, connected: true, username: data.username, fullName: data.fullName, email: data.email };
   } catch (err) {
-    return { configured: true, connected: false, error: err instanceof Error ? err.message : String(err) };
+    return { configured: true, connected: false, error: publicError(err) };
   }
 }
 
@@ -410,17 +414,14 @@ export async function addTrelloComment(
   cardId: string,
   text: string
 ): Promise<void> {
-  const { apiKey, token } = getCredentials();
-
-  const params = new URLSearchParams({ text, key: apiKey, token });
-  const response = await fetch(
-    `https://api.trello.com/1/cards/${cardId}/actions/comments?${params.toString()}`,
-    { method: "POST" }
+  const response = await providerRequest(
+    `https://api.trello.com/1/cards/${encodeURIComponent(cardId)}/actions/comments`,
+    { method: "POST", headers: trelloHeaders(), body: new URLSearchParams({ text }) }
   );
 
   if (!response.ok) {
-    throw new Error(
-      `Trello comment failed: HTTP ${response.status} ${response.statusText}`
+    throw new PublicError(
+      `Trello comment failed: HTTP ${response.status}`
     );
   }
 }

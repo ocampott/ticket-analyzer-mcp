@@ -2,37 +2,42 @@
 
 `ticket-analyzer-mcp` is a standard, client-neutral MCP server. The consuming agent explores the repository and interprets the ticket; the server provides provider data and deterministic structured evidence.
 
-## Secure setup and central distribution
+## Install once per machine, set up once per project
 
-Install one machine-wide published CLI version:
+`ticket-analyzer-mcp install` registers the server once for the current user, so it works in any project. `ticket-analyzer-mcp setup` stores the provider credentials in each project's ignored `.env`. Run `install` once per machine and `setup` once per project.
+
+For a local checkout, build with `npm ci --ignore-scripts` and `npm run build` and set `PM_MCP` to its absolute path. This is the way to run a development build:
 
 ```bash
-npm install --global ticket-analyzer-mcp@3.0.0
+node "$PM_MCP/bin/pm-mcp.js" install              # once per machine
+cd /path/to/consumer-project
+node "$PM_MCP/bin/pm-mcp.js" setup --providers trello   # once per project, in an interactive terminal
 ```
 
-From the project that should own credentials, run:
+One provider is enough. `install` runs `claude mcp add --scope user ticket-analyzer -- <node> <checkout>/dist/index.js` and/or `codex mcp add ticket-analyzer -- <node> <checkout>/dist/index.js`, never with an `--env` or a secret. The Claude Code plugin (marketplace install or `claude --plugin-dir <checkout>`) already provides the server: for Claude, `install` and the plugin are alternatives, so do not register the same server twice.
+
+For the published distribution instead:
 
 ```bash
+npm install --global ticket-analyzer-mcp@3.1.0
+ticket-analyzer-mcp install
 ticket-analyzer-mcp setup
 ```
 
-Setup writes selected credentials to the ignored project-local `.env`, preserves unrelated keys, and never prints secrets. Users update the central version with `npm update --global ticket-analyzer-mcp`; reinstall an exact global version to pin it. The alternative `npm install ticket-analyzer-mcp@3.0.0` is isolated to one project.
+Setup writes selected credentials to the ignored project-local `.env`, preserves unrelated keys, and never prints secrets. Users update the central version with `npm update --global ticket-analyzer-mcp`; reinstall an exact global version to pin it. The alternative `npm install ticket-analyzer-mcp@3.1.0` is isolated to one project.
 
-Providers and clients are planned in one pass. Setup prints a complete, secret-free plan and asks for one confirmation covering the whole plan, then executes in a fixed order: the project `.env`, the ignore rule, then `claude`, `codex`, and `pi`.
+Setup prints a complete, secret-free plan and asks for one confirmation covering the whole plan, protects the project `.env` before writing it, and stops without rollback if a stage fails.
 
 ```bash
-ticket-analyzer-mcp setup --dry-run --providers trello,jira --clients claude,codex,pi
+ticket-analyzer-mcp setup --dry-run --providers trello,jira
+ticket-analyzer-mcp install --dry-run
 ```
 
-`--dry-run` prints the same plan and writes nothing, spawning no child process. It needs `--providers` and `--clients` because it never prompts; both accept comma-separated values (`trello`, `jira`, `azure` and `claude`, `codex`, `pi`), and either flag can also be used on its own to skip that prompt in a normal run. `--configure-clients` remains an accepted compatibility alias with no effect on dispatch.
+`--dry-run` prints the plan and writes or spawns nothing; `setup --dry-run` needs `--providers` because it never prompts. `--clients`, `--local` and `--configure-clients` were removed from `setup`.
 
-Before proposing a change, setup inspects the existing registration and classifies it as owned, matching, foreign, absent, or unknown. Adopting a matching registration or replacing a foreign one requires an explicit decision; removal requires explicit intent. An unknown state is never permission to act, and setup stops with manual recovery guidance instead of guessing.
+### Machine-wide registration boundary
 
-A failed stage stops the run with no automatic rollback; the result names the completed, failed, and unattempted stages so the resulting state is explicit. A blocked client leaves the others applicable. Client CLIs run with a limited environment and no provider credentials. On Windows, `shell: false` cannot use `.cmd` or `.bat` shims; a direct executable is required.
-
-### Claude project MCP boundary
-
-The manager owns only the `ticket-analyzer` project-scope MCP registration and gives it the absolute project `.env` binding. Claude marketplace and plugin actions, and all `AGENTS.md` changes, are manual responsibilities that the manager never invokes or records.
+`install` probes the client first (`claude mcp get`, `codex mcp get --json`). An identical registration is reported and left alone; a different one is refused and the client's own removal command is printed. It never replaces or removes a registration. Claude marketplace and plugin actions, Codex trust, Pi package installation and all `AGENTS.md` changes are manual responsibilities that it never invokes.
 
 Use the direct binary for the standalone server and diagnostics:
 
@@ -42,11 +47,11 @@ ticket-analyzer-mcp status
 ticket-analyzer-mcp doctor
 ```
 
-Setup and client adapters never use a checkout or filesystem package path. The no-argument command starts the MCP server over stdio. `doctor` checks Node, `.env`, provider completeness, and live connections. `status` checks only local configuration completeness and never calls a provider.
+The no-argument command starts the MCP server over stdio. `doctor` checks Node, `.env`, provider completeness, and live connections. `status` checks only local configuration completeness and never calls a provider.
 
 ## Environment behavior
 
-The server loads the path in `TICKET_ANALYZER_ENV_FILE`, or `<cwd>/.env` when unset. Real environment variables take precedence over file values and are never overwritten. Credentials never belong in Pi, Claude Code, or Codex configuration; Codex receives only the non-secret env-file path.
+The server loads the path in `TICKET_ANALYZER_ENV_FILE`; when unset it uses the `.env` at the project root, found by walking up from the current directory to the nearest ancestor with `.git` (a directory, or a file in a worktree) or, failing that, `package.json`, and `<cwd>/.env` if neither exists. Real environment variables take precedence over file values and are never overwritten. Credentials never belong in Pi, Claude Code, or Codex configuration; the machine-wide registration carries no environment at all.
 
 ## Contract
 

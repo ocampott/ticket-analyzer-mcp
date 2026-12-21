@@ -116,7 +116,7 @@ describe("getTrelloCard", () => {
   });
 
   it("throws generic error on 500", async () => {
-    mockFetch.mockResolvedValueOnce(makeResponse(500, {}));
+    mockFetch.mockResolvedValue(makeResponse(500, {}));
     await expect(getTrelloCard("any-id")).rejects.toThrow("Trello API error: HTTP 500");
   });
 
@@ -426,15 +426,30 @@ describe("addTrelloComment", () => {
     process.env = OLD_ENV;
   });
 
+  it("does not replay a failed write", async () => {
+    mockFetch.mockResolvedValue(makeResponse(503, {}));
+    await expect(addTrelloComment("card123", "test")).rejects.toThrow("HTTP 503");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries transient read failures", async () => {
+    mockFetch.mockResolvedValueOnce(makeResponse(503, {}))
+      .mockResolvedValueOnce(makeResponse(200, { name: "ok", desc: "" }));
+    expect((await getTrelloCard("card123")).card.name).toBe("ok");
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
   it("POSTs comment and resolves", async () => {
     mockFetch.mockResolvedValueOnce(makeResponse(200, { id: "action1" }));
     await expect(addTrelloComment("card123", "Hello!")).resolves.toBeUndefined();
 
     const [url, options] = mockFetch.mock.calls[0] as [string, RequestInit];
     expect(url).toContain("/1/cards/card123/actions/comments");
-    expect(url).toContain("key=test-key");
-    expect(url).toContain("token=test-token");
-    expect(url).toContain("text=");
+    expect(url).not.toContain("?");
+    expect(new Headers(options.headers).get("authorization")).toBe('OAuth oauth_consumer_key="test-key", oauth_token="test-token"');
+    expect(new URLSearchParams(String(options.body)).get("text")).toBe("Hello!");
+    expect(options.redirect).toBe("error");
+    expect(options.signal).toBeDefined();
     expect((options as RequestInit).method).toBe("POST");
   });
 

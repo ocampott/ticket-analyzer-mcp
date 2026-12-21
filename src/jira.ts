@@ -1,7 +1,8 @@
-import { HttpError, withRetry } from "./retry.js";
+import { PublicError, publicError } from "./security.js";
+import { HttpError, providerRequest } from "./retry.js";
 import { assertFiniteInteger } from "./validation.js";
 import { getJiraCustomFields } from "./fields.js";
-import { downloadBytes, mapWithConcurrency } from "./download.js";
+import { attachmentBudget, type AttachmentBudget, downloadBytes, mapWithConcurrency } from "./download.js";
 
 export interface JiraImage {
   name: string;
@@ -70,9 +71,10 @@ export async function downloadJiraText(
   url: string,
   authHeader: string,
   allowedOrigins = [configuredJiraOrigin()],
+  budget?: AttachmentBudget,
 ): Promise<{ content: string; truncated: boolean } | null> {
-  console.error(`[jira] Downloading text attachment: ${url}`);
   const bytes = await downloadBytes(url, {
+    budget,
     maxBytes: MAX_TEXT_BYTES,
     allowTruncated: true,
     headers: { Authorization: authHeader },
@@ -93,7 +95,7 @@ function getCredentials(): { host: string; authHeader: string } {
   const token = process.env.JIRA_API_TOKEN;
 
   if (!host || !email || !token) {
-    throw new Error(
+    throw new PublicError(
       "Jira credentials not configured. Run /ticket-analyzer:setup to set up your host, email, and API token."
     );
   }
@@ -104,22 +106,20 @@ function getCredentials(): { host: string; authHeader: string } {
 }
 
 async function fetchJira<T>(url: string, authHeader: string): Promise<T> {
-  return withRetry(async () => {
-    const response = await fetch(url, {
-      headers: {
-        Authorization: authHeader,
-        Accept: "application/json",
-      },
-    });
-
-    if (!response.ok) {
-      if (response.status === 404) throw new Error("issue no encontrado");
-      if (response.status === 401) throw new Error("revisar credenciales de Jira");
-      throw new HttpError(response.status, `Jira API error: HTTP ${response.status} ${response.statusText}`);
-    }
-
-    return response.json() as Promise<T>;
+  const response = await providerRequest(url, {
+    headers: {
+      Authorization: authHeader,
+      Accept: "application/json",
+    },
   });
+
+  if (!response.ok) {
+    if (response.status === 404) throw new PublicError("issue no encontrado");
+    if (response.status === 401) throw new PublicError("revisar credenciales de Jira");
+    throw new HttpError(response.status, `Jira API error: HTTP ${response.status}`);
+  }
+
+  return response.json() as Promise<T>;
 }
 
 // Converts Atlassian Document Format (ADF) JSON to plain text.
@@ -242,9 +242,10 @@ export async function downloadJiraImage(
   url: string,
   authHeader: string,
   allowedOrigins = [configuredJiraOrigin()],
+  budget?: AttachmentBudget,
 ): Promise<string | null> {
-  console.error(`[jira] Downloading image: ${url}`);
   const bytes = await downloadBytes(url, {
+    budget,
     maxBytes: MAX_IMAGE_BYTES,
     headers: { Authorization: authHeader },
     credentialOrigins: allowedOrigins,
@@ -261,44 +262,28 @@ async function fetchAllComments(
   maxComments?: number
 ): Promise<{ comments: RawComment[]; complete: boolean; nextCursor: string | null; budget: number }> {
   const budget = maxComments ?? MAX_COMMENT_BUDGET;
-  if (maxComments !== undefined) {
-    if (maxComments === 0) return { comments: [], complete: true, nextCursor: null, budget };
-    if (initial.total <= initial.maxResults) {
-      return {
-        comments: initial.comments.slice(Math.max(0, initial.comments.length - maxComments)),
-        complete: true,
-        nextCursor: null,
-        budget,
-      };
-    }
-    const startAt = Math.max(0, initial.total - maxComments);
+  // The embedded page starts at zero; fetch only the missing tail of the newest window.
+  const first = Math.max(0, initial.total - budget);
+  const comments = initial.comments.slice(first, initial.total);
+  let startAt = first + comments.length;
+  while (startAt < initial.total && comments.length < budget) {
+    const limit = Math.min(100, budget - comments.length, initial.total - startAt);
     const page = await fetchJira<RawCommentsPage>(
-      `${baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment?startAt=${startAt}&maxResults=${maxComments}`,
+      `${baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment?startAt=${startAt}&maxResults=${limit}`,
       authHeader
     );
-    return { comments: page.comments.slice(0, maxComments), complete: true, nextCursor: null, budget };
+    if (page.startAt !== startAt || !page.comments.length) break;
+    comments.push(...page.comments.slice(0, limit));
+    startAt = first + comments.length;
   }
-
-  const all = [...initial.comments];
-  let startAt = initial.maxResults;
-  while (all.length < budget && startAt < initial.total) {
-    const page = await fetchJira<RawCommentsPage>(
-      `${baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment?startAt=${startAt}&maxResults=${Math.min(100, budget - all.length)}`,
-      authHeader
-    );
-    all.push(...page.comments);
-    startAt += page.comments.length;
-    if (page.comments.length === 0) break;
-  }
-
-  const comments = all.slice(0, budget);
-  const complete = comments.length >= initial.total;
-  return { comments, complete, nextCursor: complete ? null : String(comments.length), budget };
+  const complete = comments.length === initial.total;
+  const nextCursor = complete ? null : String(startAt < initial.total ? startAt : first);
+  return { comments, complete, nextCursor, budget };
 }
 
 export async function getJiraIssue(
   issueKey: string,
-  includeImages = true,
+  includeImages = false,
   maxComments?: number,
   includeTextAttachments = false
 ): Promise<JiraIssueData> {
@@ -319,7 +304,6 @@ export async function getJiraIssue(
   );
   const fields = [...staticFields, ...dynamicFields].join(",");
 
-  console.error(`[jira] GET issue ${issueKey}`);
   const raw = await fetchJira<JiraIssueRaw>(
     `${baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=${fields}`,
     authHeader
@@ -350,13 +334,14 @@ export async function getJiraIssue(
     (a) => !a.mimeType?.startsWith("image/")
   );
 
+  const downloads = attachmentBudget();
   let images: JiraImage[] = [];
   if (includeImages) {
     const downloadedImages = await mapWithConcurrency(
       imageAttachments,
       3,
       async (a): Promise<JiraImage | null> => {
-        const base64 = await downloadJiraImage(a.content, authHeader, attachmentOrigins);
+        const base64 = await downloadJiraImage(a.content, authHeader, attachmentOrigins, downloads);
         if (!base64) return null;
         return { name: a.filename, mimeType: a.mimeType, base64, url: a.content };
       }
@@ -373,7 +358,7 @@ export async function getJiraIssue(
       textCandidates,
       3,
       async (a): Promise<TextAttachment | null> => {
-        const result = await downloadJiraText(a.content, authHeader, attachmentOrigins);
+        const result = await downloadJiraText(a.content, authHeader, attachmentOrigins, downloads);
         if (!result) return null;
         return { name: a.filename, mimeType: a.mimeType, content: result.content, truncated: result.truncated };
       }
@@ -491,7 +476,7 @@ export async function getJiraStatus(): Promise<JiraStatusResult> {
   const authHeader = `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`;
 
   try {
-    const response = await fetch(`https://${cleanHost}/rest/api/3/myself`, {
+    const response = await providerRequest(`https://${cleanHost}/rest/api/3/myself`, {
       headers: { Authorization: authHeader, Accept: "application/json" },
     });
 
@@ -510,7 +495,7 @@ export async function getJiraStatus(): Promise<JiraStatusResult> {
       email: data.emailAddress,
     };
   } catch (err) {
-    return { configured: true, connected: false, host: cleanHost, error: err instanceof Error ? err.message : String(err) };
+    return { configured: true, connected: false, host: cleanHost, error: publicError(err) };
   }
 }
 
@@ -534,7 +519,7 @@ export async function addJiraComment(
     },
   };
 
-  const response = await fetch(
+  const response = await providerRequest(
     `${baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`,
     {
       method: "POST",
@@ -548,8 +533,8 @@ export async function addJiraComment(
   );
 
   if (!response.ok) {
-    throw new Error(
-      `Jira comment failed: HTTP ${response.status} ${response.statusText}`
+    throw new PublicError(
+      `Jira comment failed: HTTP ${response.status}`
     );
   }
 }

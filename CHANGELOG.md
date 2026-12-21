@@ -1,6 +1,26 @@
 # Changelog
 
+## [3.1.0] - 2026-12-21
+
+### Added
+
+- Added `ticket-analyzer-mcp install [--clients claude,codex] [--dry-run]`: one-time, machine-wide registration through each client's own CLI (`claude mcp add --scope user`, `codex mcp add`), using the current Node executable and the package's `dist/index.js`, with no environment and no secret. It probes first, reports an identical registration as already registered, refuses a different one and prints the client's removal command, and never replaces or removes anything. Pi stays manual.
+- The server now finds the project `.env` by walking up from the working directory to the project root (nearest `.git`, including worktrees, otherwise `package.json`), the same root `setup`, `status` and `doctor` use, so it works when the client starts in a subfolder. `TICKET_ANALYZER_ENV_FILE` behaves as before.
+
+### Changed
+
+- **Breaking.** `setup` is credentials-only. It no longer registers any client: the client prompt and the `--clients`, `--local` and `--configure-clients` flags are removed (passing one fails and points to `install`), together with the per-project Claude `.mcp.json`, Codex `.codex/config.toml` and Pi adapters and the `.ticket-analyzer/setup-state.json` ownership sidecar with its ignore rule. `setup --dry-run` now needs only `--providers`. Existing project registrations and sidecar files are not migrated; remove them with the client's own `mcp remove` and run `install` once.
+- The Pi extension no longer pins `<cwd>/.env`; the server walks up to the project root like every other client, and an explicit `TICKET_ANALYZER_ENV_FILE` still wins.
+- Provider errors and secrets are kept out of tool output.
+- Client CLIs are probed from a neutral directory, so a project-scope `.mcp.json` cannot affect the probe.
+
+### Fixed
+
+- Fixed the plan output showing `[redacted]]`: redaction is now idempotent.
+
 ## [3.0.0] - 2026-09-10
+
+Tagged as `v3.0.0` but never published to npm: its publish run failed. 3.1.0 is the first 3.x release on npm.
 
 ### Removed
 
