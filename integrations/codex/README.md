@@ -7,7 +7,7 @@
 Install one machine-wide published version:
 
 ```bash
-npm install --global ticket-analyzer-mcp@3.1.1
+npm install --global ticket-analyzer-mcp@3.2.0
 ```
 
 Register the server once per machine:
@@ -24,7 +24,7 @@ ticket-analyzer-mcp setup
 
 Choose the required providers and enter their credentials. The wizard writes secrets only to the ignored project-local `.env` and does not execute client CLIs. `install` runs `codex mcp add ticket-analyzer -- <node> <path-to>/dist/index.js` with no `--env` and no secret, after checking that no different `ticket-analyzer` entry exists (Codex would silently overwrite it). Use `ticket-analyzer-mcp install --dry-run` to preview it and `codex mcp remove ticket-analyzer` to remove a registration. See [docs/codex-install.md](../../docs/codex-install.md) for details.
 
-Restart Codex after registering the server or updating the package. Update the central version with `npm update --global ticket-analyzer-mcp`; an exact global install such as `npm install --global ticket-analyzer-mcp@3.1.1` pins it. The project-local alternative `npm install ticket-analyzer-mcp@3.1.1` is isolated to that project.
+Restart Codex after registering the server or updating the package. Update the central version with `npm update --global ticket-analyzer-mcp` (or `ticket-analyzer-mcp update` for a clean removal and reinstall that leaves project `.env` files alone); an exact global install such as `npm install --global ticket-analyzer-mcp@3.2.0` pins it. The project-local alternative `npm install ticket-analyzer-mcp@3.2.0` is isolated to that project.
 
 ## Merge the instructions
 

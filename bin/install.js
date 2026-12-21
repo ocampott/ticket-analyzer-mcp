@@ -3,17 +3,17 @@ import { tmpdir } from "node:os";
 import process from "node:process";
 import { LOCAL_SERVER_ENTRY } from "./setup-files.js";
 
-const SERVER_NAME = "ticket-analyzer";
+export const SERVER_NAME = "ticket-analyzer";
 // Claude resolves project and local registrations from the working directory, and they shadow the
 // user one. Running the client CLIs from the temp directory keeps the probe about this machine.
-const NEUTRAL_CWD = tmpdir();
+export const NEUTRAL_CWD = tmpdir();
 const ABSENT = /No MCP server named/i;
 const PI_MANUAL_STEP =
   "Pi is not registered by this command. Install its package yourself: pi install npm:ticket-analyzer-mcp (see docs/pi-install.md).";
 
 // Each client is probed with its own CLI before anything is added. Codex replaces an existing
 // entry of the same name without complaint, so the probe is what keeps `install` additive.
-const CLIENTS = {
+export const CLIENTS = {
   claude: {
     label: "Claude Code",
     probe: ["mcp", "get", SERVER_NAME],
@@ -24,7 +24,7 @@ const CLIENTS = {
       return { scope, command: field("Command"), args: [field("Args") ?? ""].filter(Boolean) };
     },
     isOurs: (found) => found.scope === "user",
-    removal: (found) => `claude mcp remove ${SERVER_NAME}${found.scope ? ` -s ${found.scope}` : ""}`,
+    removal: (found) => ["mcp", "remove", SERVER_NAME, ...(found.scope ? ["-s", found.scope] : [])],
   },
   codex: {
     label: "OpenAI Codex",
@@ -35,36 +35,39 @@ const CLIENTS = {
       return { command: transport.command, args: transport.args ?? [] };
     },
     isOurs: () => true,
-    removal: () => `codex mcp remove ${SERVER_NAME}`,
+    removal: () => ["mcp", "remove", SERVER_NAME],
   },
 };
 
-export function parseInstallArgs(args) {
+// Shared by install and update; `command` only names the command in the error messages.
+export function parseClientArgs(args, command = "install") {
   const seen = new Set();
   let clients;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     const separator = arg.indexOf("=");
     const name = separator === -1 ? arg : arg.slice(0, separator);
-    if (name !== "--clients" && name !== "--dry-run") throw new Error("Invalid install argument: unknown option");
-    if (seen.has(name)) throw new Error(`Invalid install argument: duplicate ${name}`);
+    if (name !== "--clients" && name !== "--dry-run") throw new Error(`Invalid ${command} argument: unknown option`);
+    if (seen.has(name)) throw new Error(`Invalid ${command} argument: duplicate ${name}`);
     seen.add(name);
     if (name === "--dry-run") continue;
     const raw = separator === -1 ? args[++index] : arg.slice(separator + 1);
     clients = [...new Set((raw ?? "").split(",").map((value) => value.trim()).filter(Boolean))];
-    if (clients.length === 0) throw new Error("Invalid install argument: --clients needs a comma-separated value");
+    if (clients.length === 0) throw new Error(`Invalid ${command} argument: --clients needs a comma-separated value`);
     if (clients.some((client) => !Object.hasOwn(CLIENTS, client))) {
-      throw new Error(`Invalid install argument: unsupported value for --clients (supported: ${Object.keys(CLIENTS).join(", ")})`);
+      throw new Error(`Invalid ${command} argument: unsupported value for --clients (supported: ${Object.keys(CLIENTS).join(", ")})`);
     }
   }
   return { ...(clients ? { clients } : {}), dryRun: seen.has("--dry-run") };
 }
 
+export const parseInstallArgs = (args) => parseClientArgs(args, "install");
+
 // Display only: the child process always receives argv unquoted and without a shell.
 const quote = (word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
-const display = (file, args) => [file, ...args].map(quote).join(" ");
+export const display = (file, args) => [file, ...args].map(quote).join(" ");
 
-async function inspect(name, { executable, node, entry, run, env }) {
+export async function inspect(name, { executable, node, entry, run, env }) {
   const client = CLIENTS[name];
   let stdout;
   try {
@@ -79,8 +82,8 @@ async function inspect(name, { executable, node, entry, run, env }) {
   } catch {
     return { state: "error", reason: "could not read the existing registration" };
   }
-  if (client.isOurs(found) && found.command === node && found.args.length === 1 && found.args[0] === entry) return { state: "same" };
-  return { state: "different", removal: client.removal(found) };
+  if (client.isOurs(found) && found.command === node && found.args.length === 1 && found.args[0] === entry) return { state: "same", found };
+  return { state: "different", found, removal: client.removal(found) };
 }
 
 export async function installCommand(options = {}) {
@@ -126,7 +129,7 @@ export async function installCommand(options = {}) {
     if (found.state === "same") say(`${target.name}: already registered; nothing to change.`);
     else if (found.state === "different") {
       failed = true;
-      say(`${target.name}: a different ${SERVER_NAME} registration exists and was left untouched. Remove it yourself, then rerun install:\n  ${found.removal}`);
+      say(`${target.name}: a different ${SERVER_NAME} registration exists and was left untouched. Remove it yourself, then rerun install:\n  ${[target.name, ...found.removal].join(" ")}`);
     } else if (found.state === "error") {
       failed = true;
       say(`${target.name}: could not inspect the existing registration (${found.reason}); nothing was changed.`);

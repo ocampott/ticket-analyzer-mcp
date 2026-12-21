@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.2.0] - 2026-12-21
+
+### Added
+
+- `ticket-analyzer-mcp update` removes the tool and reinstalls the latest published version in one confirmed run: it removes the Claude Code and Codex registrations, uninstalls the global package, installs `ticket-analyzer-mcp@latest` and registers the server again. Project `.env` files are not touched. `--dry-run` prints the plan, and `--clients` limits which clients are registered again.
+
 ## [3.1.1] - 2026-12-21
 
 ### Changed

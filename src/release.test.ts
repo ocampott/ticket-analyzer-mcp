@@ -72,21 +72,21 @@ describe("documented commands are runnable", () => {
   });
 });
 
-describe("3.1.1 release metadata and guidance", () => {
+describe("3.2.0 release metadata and guidance", () => {
   test("aligns published metadata without changing the independent workflow contract", () => {
     const packageManifest = packageJson("package.json");
     const lockfile = packageJson("package-lock.json");
     const lockRoot = (lockfile.packages as Record<string, Record<string, unknown>>)[""];
 
-    expect(packageManifest.version).toBe("3.1.1");
-    expect(lockfile.version).toBe("3.1.1");
-    expect(lockRoot.version).toBe("3.1.1");
-    expect(read("src/index.ts")).toContain('version: "3.1.1"');
-    expect(read("bin/cli.js")).toContain('const VERSION = "3.1.1"');
-    expect(read("extensions/ticket-analyzer.js")).toContain('version: "3.1.1"');
-    expect(packageJson(".claude-plugin/plugin.json").version).toBe("3.1.1");
-    expect((packageJson(".claude-plugin/marketplace.json").plugins as Array<Record<string, unknown>>)[0].version).toBe("3.1.1");
-    expect(read("AGENTS.md")).toMatch(/Instruction contract version: 3\.1\.1/);
+    expect(packageManifest.version).toBe("3.2.0");
+    expect(lockfile.version).toBe("3.2.0");
+    expect(lockRoot.version).toBe("3.2.0");
+    expect(read("src/index.ts")).toContain('version: "3.2.0"');
+    expect(read("bin/cli.js")).toContain('const VERSION = "3.2.0"');
+    expect(read("extensions/ticket-analyzer.js")).toContain('version: "3.2.0"');
+    expect(packageJson(".claude-plugin/plugin.json").version).toBe("3.2.0");
+    expect((packageJson(".claude-plugin/marketplace.json").plugins as Array<Record<string, unknown>>)[0].version).toBe("3.2.0");
+    expect(read("AGENTS.md")).toMatch(/Instruction contract version: 3\.2\.0/);
   });
 
   test("generates the confirmed Claude marketplace command", () => {
@@ -144,7 +144,7 @@ describe("3.1.1 release metadata and guidance", () => {
   });
 
   test("pins the Pi package and ships no per-project client machinery", () => {
-    expect(read("skills/setup/references/distribution.md")).toContain("pi install -l npm:ticket-analyzer-mcp@3.1.1");
+    expect(read("skills/setup/references/distribution.md")).toContain("pi install -l npm:ticket-analyzer-mcp@3.2.0");
     for (const removed of ["bin/setup-adapters.js"]) expect(existsSync(`${repoRoot}/${removed}`)).toBe(false);
     expect(read("bin/setup-files.js")).not.toMatch(/SIDECAR|setup-state|CODEX_/);
     expect(read("bin/setup-manager.js")).not.toMatch(/sidecar|setup-state|\.codex|\.mcp\.json/i);
@@ -188,7 +188,7 @@ describe("3.1.1 release metadata and guidance", () => {
     expect(readme).not.toContain("npx");
 
     for (const doc of [piDocs, codexDocs, workflowDocs, codexAdapter]) {
-      expect(doc).toContain("npm install --global ticket-analyzer-mcp@3.1.1");
+      expect(doc).toContain("npm install --global ticket-analyzer-mcp@3.2.0");
       expect(doc).toContain("npm update --global ticket-analyzer-mcp");
       expect(doc).not.toContain("npx");
     }
@@ -196,7 +196,7 @@ describe("3.1.1 release metadata and guidance", () => {
     expect(codexAdapter).toContain("codex mcp add ticket-analyzer -- <node>");
     expect(piDocs).toContain("pi update npm:ticket-analyzer-mcp");
     expect(setupSkill).toContain("npm install --global ticket-analyzer-mcp");
-    expect(readme).not.toMatch(/ticket-analyzer-mcp\s+update\b/);
+    expect(readme).toMatch(/ticket-analyzer-mcp\s+update\b/);
   });
 
   test("documents npm as the install path with no leftover not-published caveat", () => {
@@ -256,8 +256,8 @@ describe("3.1.1 release metadata and guidance", () => {
   test("keeps the release changelog current and historically ordered", () => {
     const changelog = read("CHANGELOG.md");
 
-    expect(changelog.startsWith("# Changelog\n\n## [3.1.1] - 2026-12-21")).toBe(true);
-    expect(changelog.indexOf("## [3.1.1]")).toBeLessThan(changelog.indexOf("## [3.1.0] - 2026-12-21"));
+    expect(changelog.startsWith("# Changelog\n\n## [3.2.0] - 2026-12-21")).toBe(true);
+    expect(changelog.indexOf("## [3.2.0]")).toBeLessThan(changelog.indexOf("## [3.1.0] - 2026-12-21"));
     expect(changelog.indexOf("## [3.1.0]")).toBeLessThan(changelog.indexOf("## [3.0.0] - 2026-09-10"));
     expect(changelog.indexOf("## [3.0.0]")).toBeLessThan(changelog.indexOf("## [2.2.2]"));
     expect(changelog).toMatch(/never published to npm/);
@@ -281,9 +281,9 @@ describe("3.1.1 release metadata and guidance", () => {
   test("aligns the active Codex adapter snapshots without changing their contract", () => {
     for (const doc of ["integrations/codex/AGENTS.md", "integrations/codex/AGENTS.template.md"]) {
       const contents = read(doc);
-      expect(contents).toContain("3.1.1");
+      expect(contents).toContain("3.2.0");
       expect(contents).not.toContain("2.2.2");
     }
-    expect(read("AGENTS.md")).toContain("Instruction contract version: 3.1.1");
+    expect(read("AGENTS.md")).toContain("Instruction contract version: 3.2.0");
   });
 });

@@ -24,9 +24,10 @@ describe("ticket-analyzer CLI", () => {
     const output = [];
     await runCli(["--help"], { stdout: { write: (text) => output.push(text) } });
     const text = output.join(" ");
-    expect(text).toContain("ticket-analyzer-mcp 3.1.1");
+    expect(text).toContain("ticket-analyzer-mcp 3.2.0");
     expect(text).toContain("ticket-analyzer-mcp setup");
     expect(text).toContain("ticket-analyzer-mcp install");
+    expect(text).toContain("ticket-analyzer-mcp update");
     expect(text).toMatch(/--providers a,b.*trello, jira, azure/i);
     expect(text).toMatch(/--clients a,b.*claude, codex/i);
     expect(text).toMatch(/--dry-run.*redacted plan.*needs --providers/i);
