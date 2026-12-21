@@ -1,3 +1,5 @@
+import { PublicError } from "./security.js";
+
 export interface IntegerBounds {
   min: number;
   max: number;
@@ -5,10 +7,10 @@ export interface IntegerBounds {
 
 export function assertFiniteInteger(value: unknown, name: string, bounds: IntegerBounds): number {
   if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) {
-    throw new Error(`${name} must be a finite integer`);
+    throw new PublicError(`${name} must be a finite integer`);
   }
   if (value < bounds.min || value > bounds.max) {
-    throw new Error(`${name} must be between ${bounds.min} and ${bounds.max}`);
+    throw new PublicError(`${name} must be between ${bounds.min} and ${bounds.max}`);
   }
   return value;
 }

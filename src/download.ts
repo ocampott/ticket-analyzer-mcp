@@ -1,8 +1,16 @@
+import { readWithRetry } from "./retry.js";
+
+export function attachmentBudget() {
+  return { remainingBytes: 10 * 1024 * 1024, remainingFiles: 20 };
+}
+export type AttachmentBudget = ReturnType<typeof attachmentBudget>;
+
 export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 10_000;
 export const MAX_REDIRECTS = 5;
 
 export interface DownloadOptions {
   maxBytes: number;
+  budget?: AttachmentBudget;
   timeoutMs?: number;
   headers?: Record<string, string>;
   credentialOrigins?: string[];
@@ -73,16 +81,19 @@ function originSet(origins: string[] | undefined): Set<string> {
 export function validateDownloadUrl(raw: string): URL | null {
   try {
     const url = new URL(raw);
-    if ((url.protocol !== "https:" && url.protocol !== "http:") || isPrivateHost(url.hostname)) return null;
+    if (url.protocol !== "https:" || url.username || url.password || isPrivateHost(url.hostname)) return null;
     return url;
   } catch {
     return null;
   }
 }
 
-async function readCapped(response: Response, maxBytes: number, allowTruncated = false): Promise<Uint8Array | null> {
+async function readCapped(response: Response, { maxBytes, allowTruncated, budget }: DownloadOptions): Promise<Uint8Array | null> {
   const contentLength = response.headers.get("content-length");
-  if (!allowTruncated && contentLength && Number.isFinite(Number(contentLength)) && Number(contentLength) > maxBytes) return null;
+  if (!allowTruncated && contentLength && Number.isFinite(Number(contentLength)) && Number(contentLength) > Math.min(maxBytes, budget?.remainingBytes ?? Infinity)) {
+    await response.body?.cancel();
+    return null;
+  }
 
   // A Response without a stream cannot be capped before allocation. Reject it rather
   // than falling back to text()/arrayBuffer(), both of which buffer the whole body.
@@ -95,6 +106,15 @@ async function readCapped(response: Response, maxBytes: number, allowTruncated =
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      // Charge bytes synchronously as chunks arrive, even for discarded downloads.
+      if (budget) {
+        budget.remainingBytes -= value.byteLength;
+        if (budget.remainingBytes < 0) {
+          budget.remainingBytes = 0;
+          await reader.cancel();
+          return null;
+        }
+      }
       total += value.byteLength;
       if (total > maxBytes) {
         if (!allowTruncated) {
@@ -130,14 +150,18 @@ export async function downloadBytes(rawUrl: string, options: DownloadOptions): P
   const allowedOrigins = originSet(options.allowedOrigins);
   if (allowedOrigins.size > 0 && !allowedOrigins.has(current.origin)) return null;
   const credentialOrigins = originSet(options.credentialOrigins);
-  const timeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+  if (options.budget) {
+    if (!options.budget.remainingFiles || !options.budget.remainingBytes) return null;
+    options.budget.remainingFiles--;
+  }
+  const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS);
 
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const headers = credentialOrigins.has(current.origin) ? options.headers : undefined;
+    const headers = redirect === 0 && credentialOrigins.has(current.origin) ? options.headers : undefined;
+    const url = current.toString();
     try {
-      const response = await fetcher(current.toString(), { headers, redirect: "manual", signal: controller.signal });
+      const response = await readWithRetry(() => fetcher(url, { headers, redirect: "manual", signal }));
+      if (!response.ok) await response.body?.cancel();
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
         if (!location || redirect === MAX_REDIRECTS) return null;
@@ -146,11 +170,9 @@ export async function downloadBytes(rawUrl: string, options: DownloadOptions): P
         continue;
       }
       if (!response.ok) return null;
-      return await readCapped(response, options.maxBytes, options.allowTruncated);
+      return await readCapped(response, options);
     } catch {
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   }
   return null;

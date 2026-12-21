@@ -1,3 +1,4 @@
+import { publicError, redactStructured } from "../security.js";
 import { getAzureWorkItem } from "../azure.js";
 import { getJiraIssue } from "../jira.js";
 import { getTrelloCard } from "../trello.js";
@@ -74,7 +75,6 @@ export async function handleAnalyzeTicket(args: AnalyzeTicketArgs): Promise<{
     return { content: [{ type: "text", text: "Error: se requiere el parámetro id o ticket" }], isError: true };
   }
 
-  console.error(`[analysis] analyze_ticket(${id ?? args.ticket?.id ?? "normalized"}) source=${args.source ?? "auto"}`);
 
   try {
     let pkg: ContextPackage;
@@ -101,13 +101,13 @@ export async function handleAnalyzeTicket(args: AnalyzeTicketArgs): Promise<{
       }
     }
 
+    pkg = redactStructured(pkg);
     const parts: string[] = [];
     if (format !== "json") parts.push(renderMarkdown(pkg));
     if (format !== "markdown") parts.push("```json\n" + JSON.stringify(pkg, null, 2) + "\n```");
     return { content: [{ type: "text", text: parts.join("\n\n") }], structuredContent: { ...pkg } };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`[analysis] Error: ${message}`);
+    const message = publicError(error);
     return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
   }
 }

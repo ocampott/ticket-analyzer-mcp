@@ -1,3 +1,5 @@
+import { providerRequest } from "./retry.js";
+
 export interface JiraCustomFields {
   sprintField: string | null;
   epicField: string | null;
@@ -26,7 +28,7 @@ export async function getJiraCustomFields(): Promise<JiraCustomFields> {
   const authHeader = `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`;
 
   try {
-    const response = await fetch(`https://${cleanHost}/rest/api/3/field`, {
+    const response = await providerRequest(`https://${cleanHost}/rest/api/3/field`, {
       headers: { Authorization: authHeader, Accept: "application/json" },
     });
 
@@ -46,13 +48,11 @@ export async function getJiraCustomFields(): Promise<JiraCustomFields> {
         (f) => lower(f.name) === "epic link" || lower(f.name) === "epic name"
       )?.id ?? null;
 
-    if (sprintField) console.error(`[pm-mcp] Sprint field detected: ${sprintField}`);
-    if (epicField) console.error(`[pm-mcp] Epic field detected: ${epicField}`);
 
     cachedFields = { sprintField, epicField };
     return cachedFields;
-  } catch (err) {
-    console.error("[pm-mcp] Field detection error:", err);
+  } catch {
+    console.error("[pm-mcp] Field detection failed");
     cachedFields = { sprintField: null, epicField: null };
     return cachedFields;
   }

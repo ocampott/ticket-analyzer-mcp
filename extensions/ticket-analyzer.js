@@ -87,10 +87,6 @@ function errorResult(message) {
   };
 }
 
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export default function ticketAnalyzerExtension(pi) {
   let client;
   let transport;
@@ -105,8 +101,8 @@ export default function ticketAnalyzerExtension(pi) {
         signal ? { signal } : undefined,
       );
       return toPiToolResult(result);
-    } catch (error) {
-      return errorResult(`MCP error from ${name}: ${errorMessage(error)}`);
+    } catch {
+      return errorResult("MCP request failed. Check the server connection.");
     }
   };
 
@@ -183,7 +179,7 @@ export default function ticketAnalyzerExtension(pi) {
       await ensureClient(ctx);
     } catch (error) {
       if (ctx.hasUI) {
-        ctx.ui.notify(`ticket-analyzer MCP startup failed: ${errorMessage(error)}`, "error");
+        ctx.ui.notify("ticket-analyzer MCP startup failed. Check the installation and project configuration.", "error");
       }
     }
   });

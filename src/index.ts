@@ -1,3 +1,4 @@
+import { publicError, redactText } from "./security.js";
 import "./env.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -71,6 +72,7 @@ function formatCardAsMarkdown(card: TrelloCardResult, renderedImages: { name: st
     }
   }
 
+  if (card.commentPagination?.complete === false) lines.push("", "_Comentarios incompletos: se alcanzó el límite o faltan páginas._");
   if (card.comments.length > 0) {
     lines.push("");
     lines.push(`## Comentarios (${card.comments.length})`);
@@ -138,6 +140,7 @@ function formatIssueAsMarkdown(issue: JiraIssueResult, renderedImages: { name: s
     }
   }
 
+  if (issue.commentPagination?.complete === false) lines.push("", "_Comentarios incompletos: se alcanzó el límite o faltan páginas._");
   if (issue.comments.length > 0) {
     lines.push("");
     lines.push(`## Comentarios (${issue.comments.length})`);
@@ -194,6 +197,7 @@ function formatNodeBody(node: AzureWorkItemNode, headingLevel: number, renderedI
     lines.push(node.reproSteps);
   }
 
+  if (node.commentPagination?.complete === false) lines.push("", "_Comentarios incompletos: se alcanzó el límite o faltan páginas._");
   if (node.comments.length > 0) {
     lines.push("");
     lines.push(`${h} Comentarios (${node.comments.length})`);
@@ -336,7 +340,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             include_images: {
               type: "boolean",
-              description: "Include attached images (default: true). Set false to save tokens.",
+              description: "Include attached images (default: false).",
             },
             max_comments: {
               type: "integer",
@@ -364,7 +368,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             include_images: {
               type: "boolean",
-              description: "Include attached images (default: true). Set false to save tokens.",
+              description: "Include attached images (default: false).",
             },
             max_comments: {
               type: "integer",
@@ -483,7 +487,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             include_images: {
               type: "boolean",
-              description: "Include attached images (default: true). Set false to save tokens.",
+              description: "Include attached images (default: false).",
             },
             max_comments: {
               type: "integer",
@@ -567,82 +571,73 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 });
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const { name, arguments: args } = request.params;
+  try {
+    const result = await callTool(request.params.name, request.params.arguments);
+    // Analysis redacts the structured package before rendering JSON.
+    if (!("structuredContent" in result)) {
+      for (const block of result.content) {
+        if ("text" in block) block.text = redactText(block.text);
+      }
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof McpError) throw error;
+    return { content: [{ type: "text", text: `Error: ${publicError(error)}` }], isError: true };
+  }
+});
+
+async function callTool(name: string, args: unknown) {
 
   if (name === "get_trello_card") {
     const typedArgs = args as { card_id?: string; include_images?: boolean; max_comments?: number; include_text_attachments?: boolean } | undefined;
     const cardId = typedArgs?.card_id;
-    const includeImages = typedArgs?.include_images ?? true;
+    const includeImages = typedArgs?.include_images === true;
     const maxComments = typedArgs?.max_comments;
-    const includeTextAttachments = typedArgs?.include_text_attachments ?? false;
+    const includeTextAttachments = typedArgs?.include_text_attachments === true;
 
     if (!cardId || typeof cardId !== "string") {
       throw new McpError(ErrorCode.InvalidParams, "card_id is required and must be a string");
     }
 
-    console.error(`[pm-mcp] Tool called: get_trello_card(${cardId})`);
+    const { card, images, textAttachments } = await getTrelloCard(cardId, includeImages, maxComments, includeTextAttachments);
 
-    try {
-      const { card, images, textAttachments } = await getTrelloCard(cardId, includeImages, maxComments, includeTextAttachments);
-      console.error(
-        `[pm-mcp] Success: card "${card.name}", ${card.comments.length} comment(s), ${images.length} image(s), ${textAttachments.length} text attachment(s)`
-      );
+    const content: Array<
+      | { type: "text"; text: string }
+      | { type: "image"; data: string; mimeType: string }
+    > = [{ type: "text", text: formatCardAsMarkdown(card, images, textAttachments) }];
 
-      const content: Array<
-        | { type: "text"; text: string }
-        | { type: "image"; data: string; mimeType: string }
-      > = [{ type: "text", text: formatCardAsMarkdown(card, images, textAttachments) }];
-
-      for (const img of images) {
-        content.push({ type: "text", text: `[Imagen: ${img.name}]` });
-        content.push({ type: "image", data: img.base64, mimeType: img.mimeType });
-      }
-
-      return { content };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[pm-mcp] Error: ${message}`);
-      return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
+    for (const img of images) {
+      content.push({ type: "text", text: `[Imagen: ${img.name}]` });
+      content.push({ type: "image", data: img.base64, mimeType: img.mimeType });
     }
+
+    return { content };
   }
 
   if (name === "get_jira_issue") {
     const typedArgs = args as { issue_key?: string; include_images?: boolean; max_comments?: number; include_text_attachments?: boolean } | undefined;
     const issueKey = typedArgs?.issue_key;
-    const includeImages = typedArgs?.include_images ?? true;
+    const includeImages = typedArgs?.include_images === true;
     const maxComments = typedArgs?.max_comments;
-    const includeTextAttachments = typedArgs?.include_text_attachments ?? false;
+    const includeTextAttachments = typedArgs?.include_text_attachments === true;
 
     if (!issueKey || typeof issueKey !== "string") {
       throw new McpError(ErrorCode.InvalidParams, "issue_key is required and must be a string");
     }
 
-    console.error(`[pm-mcp] Tool called: get_jira_issue(${issueKey})`);
+    const { issue, images, textAttachments } = await getJiraIssue(issueKey, includeImages, maxComments, includeTextAttachments);
 
-    try {
-      const { issue, images, textAttachments } = await getJiraIssue(issueKey, includeImages, maxComments, includeTextAttachments);
-      console.error(
-        `[pm-mcp] Success: issue "${issue.key}", ${issue.comments.length} comment(s), ${images.length} image(s), ${textAttachments.length} text attachment(s)`
-      );
+    const content: Array<
+      | { type: "text"; text: string }
+      | { type: "image"; data: string; mimeType: string }
+    > = [{ type: "text", text: formatIssueAsMarkdown(issue, images, textAttachments) }];
 
-      const imageNames = images.map((img) => img.name);
-
-      const content: Array<
-        | { type: "text"; text: string }
-        | { type: "image"; data: string; mimeType: string }
-      > = [{ type: "text", text: formatIssueAsMarkdown(issue, images, textAttachments) }];
-
-      for (const img of images) {
-        content.push({ type: "text", text: `[Imagen: ${img.name}]` });
-        content.push({ type: "image", data: img.base64, mimeType: img.mimeType });
-      }
-
-      return { content };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[pm-mcp] Error: ${message}`);
-      return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
+    for (const img of images) {
+      content.push({ type: "text", text: `[Imagen: ${img.name}]` });
+      content.push({ type: "image", data: img.base64, mimeType: img.mimeType });
     }
+
+    return { content };
   }
 
   if (name === "search_jira_issues") {
@@ -654,26 +649,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       throw new McpError(ErrorCode.InvalidParams, "jql is required and must be a string");
     }
 
-    console.error(`[pm-mcp] Tool called: search_jira_issues(${jql})`);
-
-    try {
-      const result = await searchJiraIssues(jql, maxResults);
-      const lines: string[] = [
-        `**${result.total} resultado(s) — mostrando ${result.issues.length}**\n`,
-      ];
-      result.issues.forEach((issue, i) => {
-        lines.push(`${i + 1}. **${issue.key}** — ${issue.summary}`);
-        const meta = [issue.status];
-        if (issue.assignee) meta.push(issue.assignee);
-        if (issue.priority) meta.push(issue.priority);
-        lines.push(`   ${meta.join(" | ")}`);
-      });
-      return { content: [{ type: "text", text: lines.join("\n") }] };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[pm-mcp] Error: ${message}`);
-      return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
-    }
+    const result = await searchJiraIssues(jql, maxResults);
+    const lines: string[] = [
+      `**${result.total} resultado(s) — mostrando ${result.issues.length}**\n`,
+    ];
+    result.issues.forEach((issue, i) => {
+      lines.push(`${i + 1}. **${issue.key}** — ${issue.summary}`);
+      const meta = [issue.status];
+      if (issue.assignee) meta.push(issue.assignee);
+      if (issue.priority) meta.push(issue.priority);
+      lines.push(`   ${meta.join(" | ")}`);
+    });
+    return { content: [{ type: "text", text: lines.join("\n") }] };
   }
 
   if (name === "list_trello_cards") {
@@ -682,25 +669,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const listName = typedArgs?.list_name;
     const query = typedArgs?.query;
 
-    console.error(`[pm-mcp] Tool called: list_trello_cards`);
-
-    try {
-      const cards = await listTrelloCards({ boardId, listName, query });
-      const lines: string[] = [`**${cards.length} carta(s) encontrada(s)**\n`];
-      cards.forEach((card, i) => {
-        lines.push(`${i + 1}. \`${card.id}\` — ${card.name}`);
-        const meta: string[] = [];
-        if (card.list) meta.push(`Lista: ${card.list}`);
-        if (card.labels.length > 0) meta.push(`Labels: ${card.labels.join(", ")}`);
-        if (card.due) meta.push(`Vence: ${formatDate(card.due)}`);
-        if (meta.length > 0) lines.push(`   ${meta.join(" | ")}`);
-      });
-      return { content: [{ type: "text", text: lines.join("\n") }] };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[pm-mcp] Error: ${message}`);
-      return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
-    }
+    const cards = await listTrelloCards({ boardId, listName, query });
+    const lines: string[] = [`**${cards.length} carta(s) encontrada(s)**\n`];
+    cards.forEach((card, i) => {
+      lines.push(`${i + 1}. \`${card.id}\` — ${card.name}`);
+      const meta: string[] = [];
+      if (card.list) meta.push(`Lista: ${card.list}`);
+      if (card.labels.length > 0) meta.push(`Labels: ${card.labels.join(", ")}`);
+      if (card.due) meta.push(`Vence: ${formatDate(card.due)}`);
+      if (meta.length > 0) lines.push(`   ${meta.join(" | ")}`);
+    });
+    return { content: [{ type: "text", text: lines.join("\n") }] };
   }
 
   if (name === "add_jira_comment") {
@@ -715,16 +694,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       throw new McpError(ErrorCode.InvalidParams, "text is required");
     }
 
-    console.error(`[pm-mcp] Tool called: add_jira_comment(${issueKey})`);
-
-    try {
-      await addJiraComment(issueKey, text);
-      return { content: [{ type: "text", text: `Comentario agregado a ${issueKey}.` }] };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[pm-mcp] Error: ${message}`);
-      return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
-    }
+    await addJiraComment(issueKey, text);
+    return { content: [{ type: "text", text: `Comentario agregado a ${issueKey}.` }] };
   }
 
   if (name === "add_trello_comment") {
@@ -739,24 +710,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       throw new McpError(ErrorCode.InvalidParams, "text is required");
     }
 
-    console.error(`[pm-mcp] Tool called: add_trello_comment(${cardId})`);
-
-    try {
-      await addTrelloComment(cardId, text);
-      return { content: [{ type: "text", text: `Comentario agregado a la card ${cardId}.` }] };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[pm-mcp] Error: ${message}`);
-      return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
-    }
+    await addTrelloComment(cardId, text);
+    return { content: [{ type: "text", text: `Comentario agregado a la card ${cardId}.` }] };
   }
 
   if (name === "get_azure_work_item") {
     const typedArgs = args as { work_item_id?: number; include_images?: boolean; max_comments?: number; include_text_attachments?: boolean; max_depth?: number; max_nodes?: number } | undefined;
     const workItemId = typedArgs?.work_item_id;
-    const includeImages = typedArgs?.include_images ?? true;
+    const includeImages = typedArgs?.include_images === true;
     const maxComments = typedArgs?.max_comments;
-    const includeTextAttachments = typedArgs?.include_text_attachments ?? false;
+    const includeTextAttachments = typedArgs?.include_text_attachments === true;
     const maxDepth = typedArgs?.max_depth ?? DEFAULT_MAX_DEPTH;
     const maxNodes = typedArgs?.max_nodes ?? DEFAULT_MAX_NODES;
 
@@ -770,32 +733,19 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       throw new McpError(ErrorCode.InvalidParams, "max_nodes must be a positive integer");
     }
 
-    console.error(`[pm-mcp] Tool called: get_azure_work_item(${workItemId})`);
+    const { workItem, images, textAttachments } = await getAzureWorkItem(workItemId, includeImages, maxComments, includeTextAttachments, maxDepth, maxNodes);
 
-    try {
-      const { workItem, images, textAttachments } = await getAzureWorkItem(workItemId, includeImages, maxComments, includeTextAttachments, maxDepth, maxNodes);
-      console.error(
-        `[pm-mcp] Success: work item ${workItem.id}, ${workItem.nodeCount} node(s) in tree${workItem.truncated ? " (truncated)" : ""}, ${images.length} image(s), ${textAttachments.length} text attachment(s)`
-      );
+    const content: Array<
+      | { type: "text"; text: string }
+      | { type: "image"; data: string; mimeType: string }
+    > = [{ type: "text", text: formatWorkItemAsMarkdown(workItem, images, textAttachments) }];
 
-      const imageNames = images.map((img) => img.name);
-
-      const content: Array<
-        | { type: "text"; text: string }
-        | { type: "image"; data: string; mimeType: string }
-      > = [{ type: "text", text: formatWorkItemAsMarkdown(workItem, images, textAttachments) }];
-
-      for (const img of images) {
-        content.push({ type: "text", text: `[Imagen: ${img.name}]` });
-        content.push({ type: "image", data: img.base64, mimeType: img.mimeType });
-      }
-
-      return { content };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[pm-mcp] Error: ${message}`);
-      return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
+    for (const img of images) {
+      content.push({ type: "text", text: `[Imagen: ${img.name}]` });
+      content.push({ type: "image", data: img.base64, mimeType: img.mimeType });
     }
+
+    return { content };
   }
 
   if (name === "search_azure_work_items") {
@@ -807,24 +757,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       throw new McpError(ErrorCode.InvalidParams, "wiql is required and must be a string");
     }
 
-    console.error(`[pm-mcp] Tool called: search_azure_work_items`);
-
-    try {
-      const result = await searchAzureWorkItems(wiql, maxResults);
-      const lines: string[] = [`**${result.total} resultado(s)**\n`];
-      result.workItems.forEach((item, i) => {
-        lines.push(`${i + 1}. **${item.id}** — ${item.title}`);
-        const meta = [item.type, item.state];
-        if (item.assignee) meta.push(item.assignee);
-        if (item.iterationPath) meta.push(item.iterationPath);
-        lines.push(`   ${meta.join(" | ")}`);
-      });
-      return { content: [{ type: "text", text: lines.join("\n") }] };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[pm-mcp] Error: ${message}`);
-      return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
-    }
+    const result = await searchAzureWorkItems(wiql, maxResults);
+    const lines: string[] = [`**${result.total} resultado(s)**\n`];
+    result.workItems.forEach((item, i) => {
+      lines.push(`${i + 1}. **${item.id}** — ${item.title}`);
+      const meta = [item.type, item.state];
+      if (item.assignee) meta.push(item.assignee);
+      if (item.iterationPath) meta.push(item.iterationPath);
+      lines.push(`   ${meta.join(" | ")}`);
+    });
+    return { content: [{ type: "text", text: lines.join("\n") }] };
   }
 
   if (name === "add_azure_comment") {
@@ -839,16 +781,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       throw new McpError(ErrorCode.InvalidParams, "text is required");
     }
 
-    console.error(`[pm-mcp] Tool called: add_azure_comment(${workItemId})`);
-
-    try {
-      await addAzureComment(workItemId, text);
-      return { content: [{ type: "text", text: `Comentario agregado al work item ${workItemId}.` }] };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[pm-mcp] Error: ${message}`);
-      return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
-    }
+    await addAzureComment(workItemId, text);
+    return { content: [{ type: "text", text: `Comentario agregado al work item ${workItemId}.` }] };
   }
 
   if (name === "analyze_ticket") {
@@ -863,7 +797,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 
   if (name === "get_status") {
-    console.error("[pm-mcp] Tool called: get_status");
 
     const [trello, jira, azure] = await Promise.all([getTrelloStatus(), getJiraStatus(), getAzureStatus()]);
 
@@ -915,8 +848,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     return { content: [{ type: "text", text: lines.join("\n") }] };
   }
 
-  throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
-});
+  throw new McpError(ErrorCode.MethodNotFound, "Unknown tool");
+}
 
 async function main() {
   const transport = new StdioServerTransport();
@@ -924,12 +857,10 @@ async function main() {
   console.error("[pm-mcp] Server started on stdio");
 
   // Pre-warm Jira custom field cache (sprint, epic) so first issue fetch is fast
-  getJiraCustomFields().catch((err) => {
-    console.error("[pm-mcp] Field pre-cache failed:", err);
-  });
+  getJiraCustomFields().catch(() => console.error("[pm-mcp] Field pre-cache failed"));
 }
 
-main().catch((error) => {
-  console.error("[pm-mcp] Fatal error:", error);
+main().catch(() => {
+  console.error("[pm-mcp] Fatal error");
   process.exit(1);
 });

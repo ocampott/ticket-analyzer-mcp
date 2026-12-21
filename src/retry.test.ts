@@ -57,3 +57,21 @@ describe("withRetry", () => {
     expect(fn).toHaveBeenCalledTimes(3);
   });
 });
+
+test("retries read timeouts but never retries a timed-out write", async () => {
+  const { providerRequest } = await import("./retry.js");
+  const previous = global.fetch;
+  try {
+    const expired = new DOMException("timeout", "TimeoutError");
+    const mock = jest.fn<typeof fetch>().mockRejectedValueOnce(expired)
+      .mockResolvedValueOnce(new Response("ok")).mockRejectedValue(expired);
+    global.fetch = mock;
+    const url = "https://example.test";
+    expect((await providerRequest(url, {})).ok).toBe(true);
+    expect(mock).toHaveBeenCalledTimes(2);
+    await expect(providerRequest(url, { method: "POST" })).rejects.toBe(expired);
+    expect(mock).toHaveBeenCalledTimes(3);
+  } finally {
+    global.fetch = previous;
+  }
+});

@@ -431,6 +431,19 @@ describe("getJiraIssue", () => {
     expect(issue.comments[1].text).toBe("Comment 4");
   });
 
+  it("follows smaller-than-requested pages through the newest comments", async () => {
+    const comments = Array.from({ length: 6 }, (_, i) => ({
+      author: { displayName: String(i) }, created: "2024-01-01", body: { type: "doc", content: [] },
+    }));
+    const page = (startAt: number) => ({ comments: comments.slice(startAt, startAt + 2), startAt, maxResults: 2, total: 6 });
+    mockFetch.mockResolvedValueOnce(makeResponse(200, { key: "PROJ-42", fields: { comment: page(0) } }))
+      .mockResolvedValueOnce(makeResponse(200, page(2)))
+      .mockResolvedValueOnce(makeResponse(200, page(4)));
+    const { issue } = await getJiraIssue("PROJ-42", false, 4);
+    expect(issue.comments.map(c => c.author)).toEqual(["2", "3", "4", "5"]);
+    expect(issue.commentPagination.complete).toBe(false);
+  });
+
   it("uses a bounded default comment budget and reports incomplete pagination", async () => {
      mockFetch.mockReset();
      resetFieldCache();
@@ -451,6 +464,9 @@ describe("getJiraIssue", () => {
            attachment: [],
          },
        });
+       if (url.includes("/comment?startAt=200")) {
+         return makeResponse(200, { comments: Array.from({ length: 50 }, (_, i) => comment(i + 200)), total: 250, maxResults: 50, startAt: 200 });
+       }
        if (url.includes("/comment?startAt=100")) {
          return makeResponse(200, { comments: Array.from({ length: 100 }, (_, i) => comment(i + 100)), total: 250, maxResults: 100, startAt: 100 });
        }
@@ -459,7 +475,8 @@ describe("getJiraIssue", () => {
 
      const { issue } = await getJiraIssue("PROJ-41", false);
      expect(issue.comments).toHaveLength(200);
-     expect(issue.commentPagination).toEqual({ complete: false, nextCursor: "200", fetched: 200, budget: 200 });
+     expect(issue.comments.at(-1)?.text).toBe("Comment 249");
+     expect(issue.commentPagination).toEqual({ complete: false, nextCursor: "50", fetched: 200, budget: 200 });
    });
 
    it("returns empty textAttachments when includeTextAttachments is false (default)", async () => {
