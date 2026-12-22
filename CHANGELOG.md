@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.5.0] - 2026-12-22
+
+### Added
+
+- Azure DevOps: every work item now carries its dependency links (predecessor, successor), duplicate links and any other work-item link, with the title, type and state of the linked item; the pull requests, branches, commits and builds linked to it; and its created, changed, due and closed dates. All of it comes from the responses already requested: no extra request per work item. Links to another organization are ignored.
+- Jira: issues now carry their issue links ("is blocked by", "duplicates", ...) with the status of the linked issue, and their created, updated, due and resolved dates, in the same single request.
+- `analyze_ticket` reports inconsistencies as facts read from the ticket: a closed ticket with open children, every child closed under an open ticket, open children with no assignee, a ticket or child blocked by an item that is not closed, a ticket marked as a duplicate, and an overdue ticket or child. The serious ones are also listed as blocking issues.
+- `analyze_ticket` lists a question left in the latest comment as an open question.
+
+### Changed
+
+- Closed states are also recognized by their Spanish names (Cerrado, Finalizado, Resuelto, Hecho, ...).
+
 ## [3.4.0] - 2026-12-21
 
 ### Changed

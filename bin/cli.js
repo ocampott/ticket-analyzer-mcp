@@ -15,7 +15,7 @@ import { PROVIDER_ENV_VARS, PROVIDER_SECRET_KEYS, isSecretKey } from "./setup-fi
 import { installCommand, parseInstallArgs } from "./install.js";
 import { parseUpdateArgs, updateCommand } from "./update.js";
 
-const VERSION = "3.4.0";
+const VERSION = "3.5.0";
 const ENV_FILE_VARIABLE = "TICKET_ANALYZER_ENV_FILE";
 const PROVIDERS = {
   trello: ["TRELLO_API_KEY", "TRELLO_TOKEN"],
@@ -351,7 +351,7 @@ export async function doctorCommand(options = {}) {
 
 function helpText() {
   return [
-    "ticket-analyzer-mcp 3.4.0",
+    "ticket-analyzer-mcp 3.5.0",
     "",
     "Usage:",
     "  ticket-analyzer-mcp              Start the MCP server over stdio",
