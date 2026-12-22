@@ -19,6 +19,20 @@ function formatDate(iso: string): string {
   return iso.slice(0, 10);
 }
 
+function datesLine(d: { created?: string | null; updated?: string | null; due?: string | null; closed?: string | null }): string | null {
+  const parts = [
+    d.created && `Creado: ${formatDate(d.created)}`,
+    d.updated && `Modificado: ${formatDate(d.updated)}`,
+    d.due && `Vence: ${formatDate(d.due)}`,
+    d.closed && `Cerrado: ${formatDate(d.closed)}`,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+const AZURE_RELATION_LABELS: Record<string, string> = {
+  predecessor: "Predecesor", successor: "Sucesor", duplicate_of: "Duplicado de", duplicate: "Tiene duplicado",
+};
+
 function langHintFromName(name: string): string {
   const dot = name.lastIndexOf(".");
   if (dot === -1) return "";
@@ -124,6 +138,9 @@ function formatIssueAsMarkdown(issue: JiraIssueResult, renderedImages: { name: s
   lines.push(meta.join(" | "));
 
   if (issue.assignee) lines.push(`Asignado: ${issue.assignee}`);
+  const issueDates = datesLine({ created: issue.created, updated: issue.updated, due: issue.dueDate, closed: issue.resolved });
+  if (issueDates) lines.push(issueDates);
+  for (const link of issue.links) lines.push(`${link.relation} ${link.key}: ${link.summary}${link.status ? ` (${link.status})` : ""}`.trim());
   if (issue.labels.length > 0) lines.push(`Labels: ${issue.labels.join(", ")}`);
   if (issue.components.length > 0) lines.push(`Componentes: ${issue.components.join(", ")}`);
 
@@ -179,6 +196,14 @@ function formatIssueAsMarkdown(issue: JiraIssueResult, renderedImages: { name: s
 function formatNodeBody(node: AzureWorkItemNode, headingLevel: number, renderedImages: { name: string; url?: string }[]): string[] {
   const h = "#".repeat(headingLevel);
   const lines: string[] = [];
+
+  const dates = datesLine({ created: node.createdDate, updated: node.changedDate, due: node.dueDate, closed: node.closedDate });
+  if (dates) lines.push("", dates);
+  for (const link of node.links) {
+    const detail = [link.type, link.state].filter(Boolean).join(", ");
+    lines.push(`${AZURE_RELATION_LABELS[link.relation] ?? link.relation}: #${link.id} ${link.title}${detail ? ` (${detail})` : ""}`);
+  }
+  for (const artifact of node.artifacts) lines.push(`${artifact.kind} ${artifact.ref}`);
 
   if (node.description) {
     lines.push("");
@@ -396,7 +421,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "get_jira_issue",
-        description: "Fetch a Jira issue by key (e.g. PROJ-123). Returns summary, type, status, priority, assignee, labels, components, description, and comments.",
+        description: "Fetch a Jira issue by key (e.g. PROJ-123). Returns summary, type, status, priority, assignee, labels, components, description, comments, links (blockers, duplicates) and dates.",
         inputSchema: {
           type: "object",
           properties: {
@@ -501,7 +526,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "get_azure_work_item",
-        description: "Fetch a complete Azure DevOps ticket by numeric ID: the work item AND every work item below it in the hierarchy (Tasks, Bugs, child User Stories), each with its own description, acceptance criteria, repro steps, comments and attachments. Also returns parent and related items as summaries. Use this whenever you need to understand what a ticket actually asks for — the requirement is often written in a child, not in the root.",
+        description: "Fetch a complete Azure DevOps ticket by numeric ID: the work item AND every work item below it in the hierarchy (Tasks, Bugs, child User Stories), each with its own description, acceptance criteria, repro steps, comments and attachments, plus dates and links (dependencies, duplicates, pull requests, branches). Also returns parent and related items as summaries. Use this whenever you need to understand what a ticket actually asks for — the requirement is often written in a child, not in the root.",
         inputSchema: {
           type: "object",
           properties: {
@@ -583,7 +608,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "analyze_ticket",
-        description: "Analyze a Jira issue, Trello card, Azure DevOps work item, or normalized ticket and return deterministic ticket-only evidence. Repository-unverified inferences are labeled; this is not a final implementation plan. When given an id it reuses the read of that ticket made in the last two minutes by a get_* tool (whatever options it used) and fetches it otherwise; the output says when it reused one.",
+        description: "Analyze a Jira issue, Trello card, Azure DevOps work item, or normalized ticket and return deterministic ticket-only evidence. Repository-unverified inferences are labeled; this is not a final implementation plan. It reports inconsistencies computed from links and dates (closed ticket with open children, blockers, duplicates, overdue). When given an id it reuses the read of that ticket made in the last two minutes by a get_* tool (whatever options it used) and fetches it otherwise; the output says when it reused one.",
         inputSchema: {
           type: "object",
           properties: {

@@ -30,10 +30,16 @@ export interface JiraIssueResult {
   comments: JiraComment[];
   commentPagination: { complete: boolean; nextCursor: string | null; fetched: number; budget: number };
   attachments: { name: string; mimeType: string; url: string }[];
-  subtasks: { key: string; summary: string; status: string }[];
+  subtasks: { key: string; summary: string; status: string; done: boolean }[];
   parent: { key: string; summary: string } | null;
   sprint: string | null;
   epic: string | null;
+  done: boolean;
+  created: string | null;
+  updated: string | null;
+  dueDate: string | null;
+  resolved: string | null;
+  links: { relation: string; key: string; summary: string; status: string; done: boolean }[];
 }
 
 export interface JiraIssueData {
@@ -210,12 +216,43 @@ interface RawCommentsPage {
   startAt: number;
 }
 
+interface RawStatus {
+  name: string;
+  statusCategory?: { key?: string };
+}
+
+interface RawLinkedIssue {
+  key: string;
+  fields?: { summary?: string; status?: RawStatus };
+}
+
+interface RawIssueLink {
+  type?: { name?: string; inward?: string; outward?: string };
+  inwardIssue?: RawLinkedIssue;
+  outwardIssue?: RawLinkedIssue;
+}
+
+const isDoneStatus = (status?: RawStatus): boolean => status?.statusCategory?.key === "done";
+
+function linksOf(raw: RawIssueLink[] | undefined): JiraIssueResult["links"] {
+  return (raw ?? []).flatMap((l) => {
+    const outward = l.outwardIssue;
+    const target = outward ?? l.inwardIssue;
+    if (!target) return [];
+    const relation = (outward ? l.type?.outward : l.type?.inward) ?? l.type?.name ?? "";
+    return [{
+      relation, key: target.key, summary: target.fields?.summary ?? "",
+      status: target.fields?.status?.name ?? "", done: isDoneStatus(target.fields?.status),
+    }];
+  });
+}
+
 interface JiraIssueRaw {
   key: string;
   fields: {
     summary: string;
     issuetype?: { name: string };
-    status?: { name: string };
+    status?: RawStatus;
     priority?: { name: string } | null;
     assignee?: { displayName: string } | null;
     labels?: string[];
@@ -223,7 +260,12 @@ interface JiraIssueRaw {
     description?: unknown;
     comment?: Omit<RawCommentsPage, "startAt">;
     attachment?: { id: string; filename: string; mimeType: string; content: string }[];
-    subtasks?: { key: string; fields: { summary: string; status: { name: string } } }[];
+    subtasks?: { key: string; fields: { summary: string; status: RawStatus } }[];
+    issuelinks?: RawIssueLink[];
+    created?: string | null;
+    updated?: string | null;
+    duedate?: string | null;
+    resolutiondate?: string | null;
     parent?: { key: string; fields: { summary: string } } | null;
     [key: string]: unknown;
   };
@@ -298,6 +340,7 @@ export async function getJiraIssue(
     "summary", "description", "status", "assignee",
     "labels", "priority", "comment", "attachment",
     "issuetype", "components", "subtasks", "parent",
+    "issuelinks", "created", "updated", "duedate", "resolutiondate",
   ];
   const dynamicFields = [sprintField, epicField].filter(
     (f): f is string => f !== null
@@ -392,12 +435,19 @@ export async function getJiraIssue(
       key: s.key,
       summary: s.fields.summary,
       status: s.fields.status.name,
+      done: isDoneStatus(s.fields.status),
     })),
     parent: f.parent
       ? { key: f.parent.key, summary: f.parent.fields.summary }
       : null,
     sprint: sprintField ? extractSprint(f[sprintField]) : null,
     epic: epicField ? extractEpic(f[epicField]) : null,
+    done: isDoneStatus(f.status),
+    created: f.created ?? null,
+    updated: f.updated ?? null,
+    dueDate: f.duedate ?? null,
+    resolved: f.resolutiondate ?? null,
+    links: linksOf(f.issuelinks),
   };
 
   return { issue, images, textAttachments };

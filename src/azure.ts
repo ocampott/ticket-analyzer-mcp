@@ -28,6 +28,19 @@ export interface AzureLink {
   type: string;
 }
 
+export interface AzureTicketLink {
+  relation: string;
+  id: number;
+  title: string;
+  type: string;
+  state: string;
+}
+
+export interface AzureArtifact {
+  kind: string;
+  ref: string;
+}
+
 // A work item and, recursively, every work item hanging below it.
 // A User Story, its Tasks and its Bugs are all the same shape — the whole ticket,
 // not a title-and-state summary, because the real requirement often lives in a child.
@@ -51,6 +64,14 @@ export interface AzureWorkItemNode {
   comments: AzureComment[];
   commentPagination?: { complete: boolean; nextCursor: string | null; fetched: number; budget: number };
   attachments: AzureAttachment[];
+  createdDate: string | null;
+  changedDate: string | null;
+  closedDate: string | null;
+  dueDate: string | null;
+  /** Work-item links other than hierarchy and related (dependencies, duplicates, ...). */
+  links: AzureTicketLink[];
+  /** Pull requests, branches, commits and builds linked to the work item. */
+  artifacts: AzureArtifact[];
   children: AzureWorkItemNode[];
   url: string;
 }
@@ -63,7 +84,7 @@ export interface AzureWorkItemResult extends AzureWorkItemNode {
   /** Total work items in the tree, root included. */
   nodeCount: number;
   missingChildren: { id: number; reason: "inaccessible" | "depth_cap" | "node_cap" }[];
-  missingLinks: { id: number; relation: "parent" | "related"; reason: "inaccessible" | "node_cap" }[];
+  missingLinks: { id: number; relation: "parent" | "related" | "link"; reason: "inaccessible" | "node_cap" }[];
 }
 
 // ponytail: TextAttachment / isTextAttachment are also defined in jira.ts and trello.ts.
@@ -401,6 +422,54 @@ function idFromUrl(url: string): number | null {
   return Number.isFinite(id) ? id : null;
 }
 
+const LINK_RELATIONS: Record<string, string> = {
+  "System.LinkTypes.Dependency-Reverse": "predecessor",
+  "System.LinkTypes.Dependency-Forward": "successor",
+  "System.LinkTypes.Duplicate-Reverse": "duplicate_of",
+  "System.LinkTypes.Duplicate-Forward": "duplicate",
+};
+
+function dateField(fields: Record<string, unknown>, key: string): string | null {
+  return str(fields, key) || null;
+}
+
+function linkRefsOf(raw: RawWorkItem): { relation: string; id: number }[] {
+  return (raw.relations ?? []).flatMap((r) => {
+    if (!/\/\d+$/.test(r.url)) return [];
+    const id = idFromUrl(r.url);
+    if (id === null) return [];
+    const known = LINK_RELATIONS[r.rel];
+    if (known) return [{ relation: known, id }];
+    const other = /^(System\.LinkTypes\.|Microsoft\.VSTS\.)/.test(r.rel)
+      && !r.rel.startsWith("System.LinkTypes.Hierarchy-") && r.rel !== "System.LinkTypes.Related"
+      // A remote link points at another organization: its id means nothing in this one.
+      && !r.rel.includes(".Remote.");
+    return other ? [{ relation: r.attributes?.name || r.rel, id }] : [];
+  });
+}
+
+// Artifact URLs look like vstfs:///Git/Ref/<project>%2F<repo>%2FGBfeature%2Flogin.
+// Never throws: a URL that does not fit falls back to its raw tail.
+function artifactRef(url: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(url);
+  } catch {
+    return url.split("/").pop() ?? url;
+  }
+  const branch = /\/Git\/Ref\/[^/]*\/[^/]*\/(.+)$/.exec(decoded)?.[1];
+  if (branch) return branch.replace(/^GB/, "");
+  const commit = /\/Git\/Commit\/[^/]*\/[^/]*\/(.+)$/.exec(decoded)?.[1];
+  if (commit) return commit.slice(0, 8);
+  return decoded.split("/").pop() || url;
+}
+
+function artifactsOf(raw: RawWorkItem): AzureArtifact[] {
+  return (raw.relations ?? [])
+    .filter((r) => r.rel === "ArtifactLink")
+    .map((r) => ({ kind: r.attributes?.name ?? "Artifact", ref: artifactRef(r.url) }));
+}
+
 const SUMMARY_FIELDS = [
   "System.Id",
   "System.Title",
@@ -593,7 +662,9 @@ export async function getAzureWorkItem(
       .find((id): id is number => id !== null) ?? num(raw.fields ?? {}, "System.Parent");
 
   // Parent and related items stay summaries on purpose — they are context, not the ticket.
-  const outsideIds = [...new Set([...relatedIds, ...(parentId !== null ? [parentId] : [])])].filter(
+  // Link targets come last so the budget always serves parent and related first.
+  const linkIds = [...nodes.values()].flatMap((item) => linkRefsOf(item).map((l) => l.id));
+  const outsideIds = [...new Set([...relatedIds, ...(parentId !== null ? [parentId] : []), ...linkIds])].filter(
     (id) => !nodes.has(id)
   );
   const outsideBudget = Math.max(0, maxNodes - nodes.size);
@@ -617,15 +688,19 @@ export async function getAzureWorkItem(
     fetchWorkItemsBatch(org, outsideToFetch, authHeader, false),
   ]);
 
-  const summarize = (id: number): AzureLink => {
-    if (omittedOutsideIds.has(id)) return { id, title: `(work item ${id} omitido por max_nodes)`, type: "" };
+  const describe = (id: number): { title: string; type: string; state: string } => {
+    if (omittedOutsideIds.has(id)) return { title: `(work item ${id} omitido por max_nodes)`, type: "", state: "" };
     const item = nodes.get(id) ?? outside.get(id);
-    if (!item) return { id, title: `(work item ${id} inaccesible)`, type: "" };
+    if (!item) return { title: `(work item ${id} inaccesible)`, type: "", state: "" };
     return {
-      id,
       title: str(item.fields, "System.Title"),
       type: str(item.fields, "System.WorkItemType"),
+      state: str(item.fields, "System.State"),
     };
+  };
+  const summarize = (id: number): AzureLink => {
+    const { title, type } = describe(id);
+    return { id, title, type };
   };
 
   // A child that could not be fetched still shows up, saying why. Dropping it silently
@@ -651,6 +726,12 @@ export async function getAzureWorkItem(
     reproSteps: "",
     comments: [],
     attachments: [],
+    createdDate: null,
+    changedDate: null,
+    closedDate: null,
+    dueDate: null,
+    links: [],
+    artifacts: [],
     children: [],
     url: `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_workitems/edit/${id}`,
   });
@@ -725,6 +806,12 @@ export async function getAzureWorkItem(
       })),
       commentPagination: commentPaginationById.get(item.id),
       attachments: attachmentsOf(item),
+      createdDate: dateField(f, "System.CreatedDate"),
+      changedDate: dateField(f, "System.ChangedDate"),
+      closedDate: dateField(f, "Microsoft.VSTS.Common.ClosedDate"),
+      dueDate: dateField(f, "Microsoft.VSTS.Scheduling.DueDate") ?? dateField(f, "Microsoft.VSTS.Scheduling.TargetDate"),
+      links: linkRefsOf(item).map(({ relation, id }) => ({ relation, id, ...describe(id) })),
+      artifacts: artifactsOf(item),
       children,
       url:
         item._links?.html?.href ??
@@ -788,6 +875,7 @@ export async function getAzureWorkItem(
   const missingLinks = [
     ...relatedIds.map((id) => ({ id, relation: "related" as const })),
     ...(parentId !== null ? [{ id: parentId, relation: "parent" as const }] : []),
+    ...[...new Set(linkIds)].map((id) => ({ id, relation: "link" as const })),
   ]
     .filter(({ id }) => !nodes.has(id) && (omittedOutsideIds.has(id) || !outside.has(id)))
     .map(({ id, relation }) => ({
