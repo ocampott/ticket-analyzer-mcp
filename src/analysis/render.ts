@@ -38,6 +38,11 @@ export function renderMarkdown(pkg: ContextPackage): string {
     }
   }
 
+  if (pkg.inconsistencies.length) {
+    lines.push("", "## Inconsistencias");
+    for (const item of pkg.inconsistencies) lines.push(`- [${item.severity}] ${item.message}`);
+  }
+
   if (pkg.openQuestions.length) {
     lines.push("", "## Preguntas abiertas");
     for (const question of pkg.openQuestions) lines.push(`- ${question}`);

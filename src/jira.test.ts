@@ -346,8 +346,8 @@ describe("getJiraIssue", () => {
 
     const { issue } = await getJiraIssue("PROJ-10", false);
     expect(issue.subtasks).toHaveLength(2);
-    expect(issue.subtasks[0]).toEqual({ key: "PROJ-11", summary: "Sub task 1", status: "Done" });
-    expect(issue.subtasks[1]).toEqual({ key: "PROJ-12", summary: "Sub task 2", status: "To Do" });
+    expect(issue.subtasks[0]).toEqual({ key: "PROJ-11", summary: "Sub task 1", status: "Done", done: false });
+    expect(issue.subtasks[1]).toEqual({ key: "PROJ-12", summary: "Sub task 2", status: "To Do", done: false });
   });
 
   it("maps parent when present", async () => {
@@ -749,5 +749,75 @@ describe("downloadJiraText", () => {
     mockFetch.mockRejectedValueOnce(new Error("Network error"));
     const result = await downloadJiraText("https://jira.example.com/att1", authHeader);
     expect(result).toBeNull();
+  });
+});
+
+describe("getJiraIssue links and dates", () => {
+  const OLD_ENV = process.env;
+  const issueLink = (key: string, name: string, category?: string) => ({
+    key,
+    fields: { summary: `Summary ${key}`, status: { name, ...(category ? { statusCategory: { key: category } } : {}) } },
+  });
+
+  beforeEach(() => {
+    process.env = { ...OLD_ENV, JIRA_HOST: "jira.example.com", JIRA_EMAIL: "user@example.com", JIRA_API_TOKEN: "test-token" };
+    mockFetch.mockReset();
+    resetFieldCache();
+    mockFetch.mockResolvedValueOnce(makeResponse(200, []));
+  });
+
+  afterAll(() => {
+    process.env = OLD_ENV;
+  });
+
+  it("maps issuelinks in both directions, dates and done from statusCategory", async () => {
+    const raw = {
+      key: "PROJ-1",
+      fields: {
+        summary: "Main",
+        status: { name: "Closed", statusCategory: { key: "done" } },
+        created: "2026-01-02T10:00:00.000+0000",
+        updated: "2026-02-03T10:00:00.000+0000",
+        duedate: "2026-03-04",
+        resolutiondate: "2026-02-03T10:00:00.000+0000",
+        comment: { comments: [], total: 0, maxResults: 50 },
+        subtasks: [{ key: "PROJ-2", fields: { summary: "Sub", status: { name: "Done", statusCategory: { key: "done" } } } }],
+        issuelinks: [
+          { type: { name: "Blocks", inward: "is blocked by", outward: "blocks" }, inwardIssue: issueLink("PROJ-40", "In Progress", "indeterminate") },
+          { type: { name: "Blocks", inward: "is blocked by", outward: "blocks" }, outwardIssue: issueLink("PROJ-41", "Done", "done") },
+        ],
+      },
+    };
+    mockFetch.mockResolvedValueOnce(makeResponse(200, raw));
+
+    const { issue } = await getJiraIssue("PROJ-1");
+    expect(issue.links).toEqual([
+      { relation: "is blocked by", key: "PROJ-40", summary: "Summary PROJ-40", status: "In Progress", done: false },
+      { relation: "blocks", key: "PROJ-41", summary: "Summary PROJ-41", status: "Done", done: true },
+    ]);
+    expect(issue).toMatchObject({
+      created: "2026-01-02T10:00:00.000+0000", updated: "2026-02-03T10:00:00.000+0000",
+      dueDate: "2026-03-04", resolved: "2026-02-03T10:00:00.000+0000", done: true,
+    });
+    expect(issue.subtasks[0].done).toBe(true);
+    const issueCalls = mockFetch.mock.calls.filter(([url]) => String(url).includes("/rest/api/3/issue/PROJ-1?"));
+    expect(issueCalls).toHaveLength(1);
+    expect(String(issueCalls[0][0])).toMatch(/fields=.*issuelinks.*created.*updated.*duedate.*resolutiondate/);
+  });
+
+  it("tolerates missing parts", async () => {
+    const raw = {
+      key: "PROJ-3",
+      fields: {
+        summary: "Bare",
+        comment: { comments: [], total: 0, maxResults: 50 },
+        issuelinks: [{}, { type: { name: "Relates" }, outwardIssue: { key: "PROJ-9" } }],
+      },
+    };
+    mockFetch.mockResolvedValueOnce(makeResponse(200, raw));
+
+    const { issue } = await getJiraIssue("PROJ-3");
+    expect(issue.links).toEqual([{ relation: "Relates", key: "PROJ-9", summary: "", status: "", done: false }]);
+    expect(issue).toMatchObject({ created: null, updated: null, dueDate: null, resolved: null, done: false });
   });
 });

@@ -776,3 +776,137 @@ describe("getAzureWorkItem comment requests", () => {
     expect(requested).toEqual(["1", "3", "4", "5"]);
   });
 });
+
+describe("getAzureWorkItem links, dates and artifacts", () => {
+  const rel = (rel: string, id: number, name?: string) => ({
+    rel, url: `https://dev.azure.com/o/_apis/wit/workItems/${id}`, ...(name ? { attributes: { name } } : {}),
+  });
+  const artifact = (name: string, url: string) => ({ rel: "ArtifactLink", url, attributes: { name } });
+  const idsRequests = () => mockFetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/workitems?ids="));
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    process.env.AZURE_DEVOPS_ORG = "TerraTranslations";
+    process.env.AZURE_DEVOPS_PROJECT = "TerraSoft";
+    process.env.AZURE_DEVOPS_PAT = "fake-pat";
+  });
+
+  function wire(root: Record<string, unknown>, batch: Record<string, unknown>[] = []) {
+    mockFetch.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/comments")) return makeResponse(200, { comments: [], totalCount: 0, count: 0 });
+      if (url.includes("/workitems/1?")) return makeResponse(200, root);
+      const ids = (/ids=([\d,]+)/.exec(url)?.[1] ?? "").split(",").map(Number);
+      return makeResponse(200, { value: batch.filter((b) => ids.includes(b.id as number)) });
+    });
+  }
+  const rootWith = (relations: unknown[], fields: Record<string, unknown> = {}) => ({
+    id: 1, fields: { "System.Title": "Root", "System.WorkItemType": "User Story", "System.State": "Active", ...fields }, relations,
+  });
+  const summary = (id: number, title: string, state: string) => ({
+    id, fields: { "System.Title": title, "System.WorkItemType": "Task", "System.State": state },
+  });
+
+  it("reads the dates and falls back to TargetDate", async () => {
+    wire(rootWith([], {
+      "System.CreatedDate": "2026-01-01T00:00:00Z", "System.ChangedDate": "2026-01-02T00:00:00Z",
+      "Microsoft.VSTS.Common.ClosedDate": "2026-01-03T00:00:00Z", "Microsoft.VSTS.Scheduling.TargetDate": "2026-01-09T00:00:00Z",
+    }));
+    const { workItem } = await getAzureWorkItem(1);
+    expect(workItem).toMatchObject({
+      createdDate: "2026-01-01T00:00:00Z", changedDate: "2026-01-02T00:00:00Z",
+      closedDate: "2026-01-03T00:00:00Z", dueDate: "2026-01-09T00:00:00Z",
+    });
+    wire(rootWith([], { "Microsoft.VSTS.Scheduling.DueDate": "2026-02-01T00:00:00Z", "Microsoft.VSTS.Scheduling.TargetDate": "2026-03-01T00:00:00Z" }));
+    expect((await getAzureWorkItem(1)).workItem.dueDate).toBe("2026-02-01T00:00:00Z");
+    wire(rootWith([]));
+    expect((await getAzureWorkItem(1)).workItem).toMatchObject({ createdDate: null, dueDate: null });
+  });
+
+  it("maps every link type and resolves outside targets in the existing summaries batch", async () => {
+    wire(
+      rootWith([
+        rel("System.LinkTypes.Dependency-Reverse", 40),
+        rel("System.LinkTypes.Dependency-Forward", 41),
+        rel("System.LinkTypes.Duplicate-Reverse", 42),
+        rel("System.LinkTypes.Duplicate-Forward", 43),
+        rel("Microsoft.VSTS.Common.TestedBy-Forward", 44, "Tested By"),
+        rel("System.LinkTypes.Related", 45),
+        rel("System.LinkTypes.Hierarchy-Reverse", 46),
+      ]),
+      [40, 41, 42, 43, 44, 45, 46].map((id) => summary(id, `T${id}`, id === 40 ? "Active" : "Closed")),
+    );
+    const { workItem } = await getAzureWorkItem(1);
+    expect(workItem.links).toEqual([
+      { relation: "predecessor", id: 40, title: "T40", type: "Task", state: "Active" },
+      { relation: "successor", id: 41, title: "T41", type: "Task", state: "Closed" },
+      { relation: "duplicate_of", id: 42, title: "T42", type: "Task", state: "Closed" },
+      { relation: "duplicate", id: 43, title: "T43", type: "Task", state: "Closed" },
+      { relation: "Tested By", id: 44, title: "T44", type: "Task", state: "Closed" },
+    ]);
+    expect(idsRequests()).toHaveLength(1);
+  });
+
+  it("resolves a link to a node in the tree without another request", async () => {
+    const child = { ...summary(2, "Child", "Closed"), relations: [] };
+    wire(
+      rootWith([rel("System.LinkTypes.Hierarchy-Forward", 2), rel("System.LinkTypes.Dependency-Reverse", 2)]),
+      [child],
+    );
+    const { workItem } = await getAzureWorkItem(1);
+    expect(workItem.links).toEqual([{ relation: "predecessor", id: 2, title: "Child", type: "Task", state: "Closed" }]);
+    expect(idsRequests()).toHaveLength(1);
+  });
+
+  it("gives parent and related priority over links in the node budget and stubs the rest", async () => {
+    wire(
+      rootWith([
+        rel("System.LinkTypes.Dependency-Reverse", 40),
+        rel("System.LinkTypes.Related", 45),
+        rel("System.LinkTypes.Dependency-Forward", 41),
+      ]),
+      [summary(45, "Rel", "Active"), summary(40, "Dep", "Active")],
+    );
+    const { workItem } = await getAzureWorkItem(1, false, undefined, false, 3, 3);
+    expect(workItem.related).toEqual([{ id: 45, title: "Rel", type: "Task" }]);
+    expect(workItem.links.map((l) => [l.id, l.title, l.state])).toEqual([
+      [40, "Dep", "Active"],
+      [41, "(work item 41 omitido por max_nodes)", ""],
+    ]);
+    expect(workItem.missingLinks).toEqual([{ id: 41, relation: "link", reason: "node_cap" }]);
+  });
+
+  it("stubs an inaccessible link target", async () => {
+    wire(rootWith([rel("System.LinkTypes.Dependency-Reverse", 99)]));
+    const { workItem } = await getAzureWorkItem(1);
+    expect(workItem.links).toEqual([{ relation: "predecessor", id: 99, title: "(work item 99 inaccesible)", type: "", state: "" }]);
+    expect(workItem.missingLinks).toEqual([{ id: 99, relation: "link", reason: "inaccessible" }]);
+  });
+
+  it("ignores a remote link, whose id belongs to another organization", async () => {
+    wire(rootWith([rel("System.LinkTypes.Remote.Dependency-Reverse", 77)]), [summary(77, "Unrelated local item", "Active")]);
+    const { workItem } = await getAzureWorkItem(1);
+    expect(workItem.links).toEqual([]);
+    expect(workItem.missingLinks).toEqual([]);
+  });
+
+  it("parses pull request, branch, commit and malformed artifact URLs without extra requests", async () => {
+    const guids = "11111111-1111-1111-1111-111111111111%2F22222222-2222-2222-2222-222222222222";
+    wire(rootWith([
+      artifact("Pull Request", `vstfs:///Git/PullRequestId/${guids}%2F123`),
+      artifact("Branch", `vstfs:///Git/Ref/${guids}%2FGBfeature%2Flogin`),
+      artifact("Fixed in Commit", `vstfs:///Git/Commit/${guids}%2Fab12cd34ef567890`),
+      artifact("Build", "vstfs:///Build/Build/%E0%A4%A"),
+      artifact("Branch", "vstfs:///Git/Ref/broken"),
+    ]));
+    const { workItem } = await getAzureWorkItem(1);
+    expect(workItem.artifacts).toEqual([
+      { kind: "Pull Request", ref: "123" },
+      { kind: "Branch", ref: "feature/login" },
+      { kind: "Fixed in Commit", ref: "ab12cd34" },
+      { kind: "Build", ref: "%E0%A4%A" },
+      { kind: "Branch", ref: "broken" },
+    ]);
+    expect(idsRequests()).toHaveLength(0);
+  });
+});
