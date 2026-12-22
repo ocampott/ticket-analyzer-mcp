@@ -10,6 +10,15 @@ export type RiskCategory =
 
 export type ComplexityLevel = "S" | "M" | "L" | "XL";
 
+export interface TicketLink {
+  relation: string;
+  id: string;
+  title: string;
+  status: string | null;
+  /** null when the linked item's state is unknown. */
+  done: boolean | null;
+}
+
 export interface NormalizedTicket {
   source: "jira" | "trello" | "azure";
   id: string;
@@ -30,13 +39,20 @@ export interface NormalizedTicket {
     sprint?: string | null;
     epic?: string | null;
     due?: string | null;
-    subtasks?: { key: string; summary: string; status: string }[];
+    subtasks?: { key: string; summary: string; status: string; done?: boolean }[];
+    dates?: { created?: string | null; updated?: string | null; due?: string | null; closed?: string | null };
+    links?: TicketLink[];
+    artifacts?: { kind: string; ref: string }[];
+    done?: boolean;
     children?: {
       id: number;
       title: string;
       type: string;
       status: string;
       done: boolean;
+      assignee?: string | null;
+      links?: TicketLink[];
+      due?: string | null;
       description: string;
       acceptanceCriteria: string;
       reproSteps?: string;
@@ -72,6 +88,7 @@ export interface AnalysisResult {
   qualityScore: QualityScore;
   openQuestions: string[];
   constraints: string[];
+  inconsistencies: { severity: Severity; message: string }[];
 }
 
 export interface ContextPackage extends AnalysisResult {

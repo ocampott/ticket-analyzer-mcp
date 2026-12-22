@@ -48,6 +48,10 @@ export const ANALYZE_TICKET_OUTPUT_SCHEMA = {
     risks: { type: "array", items: { type: "object" } },
     missingInformation: { type: "array", items: { type: "object" } },
     qualityScore: { type: "object" },
+    inconsistencies: {
+      type: "array",
+      items: { type: "object", properties: { severity: { type: "string" }, message: { type: "string" } } },
+    },
     openQuestions: { type: "array", items: { type: "string" } },
     constraints: { type: "array", items: { type: "string" } },
     recommendations: { type: "array", items: { type: "string" } },

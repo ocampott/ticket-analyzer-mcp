@@ -1,7 +1,7 @@
 import type { JiraIssueResult } from "../jira.js";
 import type { TrelloCardResult } from "../trello.js";
 import type { AzureWorkItemNode, AzureWorkItemResult } from "../azure.js";
-import type { NormalizedTicket } from "./types.js";
+import type { NormalizedTicket, TicketLink } from "./types.js";
 
 export function normalizeJira(issue: JiraIssueResult): NormalizedTicket {
   return {
@@ -12,6 +12,9 @@ export function normalizeJira(issue: JiraIssueResult): NormalizedTicket {
     metadata: {
       priority: issue.priority, assignee: issue.assignee, components: issue.components,
       sprint: issue.sprint, epic: issue.epic, subtasks: issue.subtasks,
+      dates: { created: issue.created, updated: issue.updated, due: issue.dueDate, closed: issue.resolved },
+      links: (issue.links ?? []).map((l) => ({ relation: l.relation, id: l.key, title: l.summary, status: l.status || null, done: l.done })),
+      done: issue.done,
       attachments: issue.attachments.map((a) => ({ name: a.name, mimeType: a.mimeType })),
     },
   };
@@ -30,8 +33,10 @@ export function normalizeTrello(card: TrelloCardResult, id: string): NormalizedT
   };
 }
 
-function isDone(state: string): boolean {
-  return /^(closed|done|completed|resolved|removed|canceled|cancelled)$/i.test(state.trim());
+export function isDone(state: string): boolean {
+  // ponytail: a name list, since Azure only exposes the state name here. Custom state names
+  // outside it read as open; the state category API would fix that at one request per type.
+  return /^(closed|done|completed|resolved|removed|canceled|cancelled|cerrad[oa]|finalizad[oa]|completad[oa]|resuelt[oa]|terminad[oa]|hech[oa]|eliminad[oa]|cancelad[oa])$/i.test(state.trim());
 }
 
 function flattenChildren(node: AzureWorkItemNode): AzureWorkItemNode[] {
@@ -39,12 +44,19 @@ function flattenChildren(node: AzureWorkItemNode): AzureWorkItemNode[] {
 }
 
 export function normalizeAzure(workItem: AzureWorkItemResult): NormalizedTicket {
+  const links = (node: AzureWorkItemNode): TicketLink[] => (node.links ?? []).map((l) => ({
+    relation: l.relation, id: String(l.id), title: l.title, status: l.state || null,
+    done: l.state ? isDone(l.state) : null,
+  }));
   const children = flattenChildren(workItem).map((child) => ({
     id: child.id,
     title: child.title,
     type: child.workItemType,
     status: child.state,
     done: isDone(child.state),
+    assignee: child.assignee,
+    links: links(child),
+    due: child.dueDate,
     description: child.description,
     acceptanceCriteria: child.acceptanceCriteria,
     reproSteps: child.reproSteps,
@@ -80,6 +92,10 @@ export function normalizeAzure(workItem: AzureWorkItemResult): NormalizedTicket 
       assignee: workItem.assignee,
       components: workItem.areaPath ? [workItem.areaPath] : [],
       children,
+      dates: { created: workItem.createdDate, updated: workItem.changedDate, due: workItem.dueDate, closed: workItem.closedDate },
+      links: links(workItem),
+      artifacts: workItem.artifacts,
+      done: isDone(workItem.state),
       attachments: rootAttachments,
       parent: workItem.parent,
       related: workItem.related,

@@ -5,7 +5,7 @@ import type {
 import { deriveSignals } from "./signals.js";
 
 const ARRAY_KEYS: (keyof AnalysisResult)[] = [
-  "stakeholders", "dependencies", "risks", "missingInformation", "openQuestions", "constraints",
+  "stakeholders", "dependencies", "risks", "missingInformation", "openQuestions", "constraints", "inconsistencies",
 ];
 
 // Analyzers contribute; arrays accumulate, scalars overwrite when provided.
@@ -42,6 +42,7 @@ function defaults(): AnalysisResult {
     qualityScore: { score: 100, deductions: [] },
     openQuestions: [],
     constraints: [],
+    inconsistencies: [],
   };
 }
 
@@ -120,6 +121,8 @@ export function assembleContext(ctx: AnalysisContext): ContextPackage {
       .map((risk) => `Riesgo (${risk.category}): ${risk.description}`),
     ...result.missingInformation.filter((item) => item.severity === "high")
       .map((item) => `Falta: ${item.reason}`),
+    ...result.inconsistencies.filter((item) => item.severity === "high")
+      .map((item) => `Inconsistencia: ${item.message}`),
   ];
 
   const executiveSummary =
